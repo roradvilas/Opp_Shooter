@@ -1,5 +1,8 @@
 package game;
 
+import iterator.GameIterator;
+import iterator.WallGridIterator;
+
 import java.awt.*;
 import java.util.*;
 
@@ -24,6 +27,9 @@ public class World {
     public int getWidth() { return width * TILE; }
     public int getHeight() { return height * TILE; }
     public ArrayList<Loot> getLoot() { return loot; }
+
+    /** Iterator over the wall tiles of the 2D wall grid, as tile coordinates. */
+    public GameIterator<Point> wallTiles() { return new WallGridIterator(walls); }
 
     /** Places one pickup outside every existing pickup's two-tile radius. */
     public boolean spawnLoot(Random random) {

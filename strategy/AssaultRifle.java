@@ -1,17 +1,10 @@
 package strategy;
 
-import bridge.Player;
-import prototype.Bullet;
+import templatemethod.BulletWeapon;
 
-import java.util.List;
-import java.util.function.LongSupplier;
-
-public final class AssaultRifle implements WeaponStrategy {
-    private final Bullet prototype = new Bullet(0, 0, 0, 0, 9, 0);
-    public Bullet bulletPrototype() { return prototype; }
-    public int shootingDelay() { return ASSAULT_RIFLE_DELAY; }
-    public int bulletCount() { return 1; }
-    public List<Bullet> fire(Player player, double angle, LongSupplier bulletIds) {
-        return List.of(bullet(player, angle, bulletIds));
-    }
+/** Template Method concrete class: one bullet straight along the aim at the base fire rate. */
+public final class AssaultRifle extends BulletWeapon {
+    @Override public int shootingDelay() { return ASSAULT_RIFLE_DELAY; }
+    @Override public int bulletCount() { return 1; }
+    @Override protected double[] shotAngles(double aim) { return new double[]{aim}; }
 }

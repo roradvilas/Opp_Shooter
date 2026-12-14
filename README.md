@@ -122,8 +122,8 @@ are no tests. To check a change, compile, start the server
 
 ## Added design patterns
 
-Each pattern has its own package (`singleton`, `factory`, `abstractfactory`, `strategy`, `observer`, `builder`, `prototype`, `decorator`, `command`, `adapter`, `facade`, `bridge`); everything else is in `game`. See [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) for the requirement mapping, concrete
-factory families, builders, Bridge/Decorator/Adapter/Command/Facade/Prototype
+Each pattern has its own package (`singleton`, `factory`, `abstractfactory`, `strategy`, `observer`, `builder`, `prototype`, `decorator`, `command`, `adapter`, `facade`, `bridge`, `templatemethod`, `iterator`, `visitor`); everything else is in `game`. See [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) for the requirement mapping, concrete
+factory families, builders, Bridge/Decorator/Adapter/Command/Facade/Prototype/Template Method/Iterator/Visitor
 details, the Observer sequence diagram, and captured example output.
 
 `Player` is the Observer subject: register a `PlayerObserver` with `addObserver`
@@ -139,6 +139,11 @@ clients reproduce the same walls. Example:
 ```java
 World world = new WorldGenerator().seed(7).generate();
 ```
+
+The bullet weapons (`Pistol`, `AssaultRifle`, `Shotgun`) share one firing algorithm, the Template Method
+`templatemethod.BulletWeapon.fire`, and only supply the shot directions, delay and bullet count. The server walks
+players, bullets, loot and wall tiles with the iterators in `iterator`, and the `visitor` package holds the operations
+run over every game object: encoding the STATE message, the match summary logged every 30 seconds, and bot target selection.
 
 Each weapon owns a bullet Prototype. `Bullet.copy` preserves its speed and damage,
 assigns the shot's unique ID, owner, position, and direction, and starts it alive.

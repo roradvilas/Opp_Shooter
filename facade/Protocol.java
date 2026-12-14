@@ -9,6 +9,7 @@ import observer.PlayerEvent;
 import prototype.Bullet;
 import strategy.MovementType;
 import strategy.WeaponType;
+import visitor.StateEncoderVisitor;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -80,38 +81,14 @@ public final class Protocol {
         return "EVENT|" + event.type().name() + "|" + event.amount();
     }
 
+    /** Encodes the objects with a {@link StateEncoderVisitor}: every object visits its own section. */
     public static String state(int lastSpawnedId, Collection<Player> players,
                                Collection<Bullet> bullets, Collection<Loot> loot) {
-        StringBuilder s = new StringBuilder("STATE|").append(lastSpawnedId).append("|");
-        boolean first = true;
-        for (Player p : players) {
-            if (!first) s.append(';');
-            first = false;
-            s.append(p.id).append(',').append(Math.round(p.x)).append(',')
-             .append(Math.round(p.y)).append(',').append(p.health).append(',')
-             .append(p.ammo).append(',').append(p.loot).append(',')
-             .append(p.type.name()).append(',').append(p.maxHealth).append(',')
-             .append(p.angle).append(',').append(p.weaponType.name()).append(',')
-             .append(p.getArmor().type().name()).append(',').append(p.getArmor().durability()).append(',')
-             .append(p.getArmor().maxDurability());
-        }
-
-        s.append("|");
-        first = true;
-        for (Bullet b : bullets) {
-            if (!first) s.append(';');
-            first = false;
-            s.append(b.id).append(',').append(Math.round(b.x)).append(',').append(Math.round(b.y));
-        }
-
-        s.append("|");
-        first = true;
-        for (Loot l : loot) {
-            if (!first) s.append(';');
-            first = false;
-            s.append(l.x()).append(',').append(l.y()).append(',').append(l.type().name());
-        }
-        return s.toString();
+        StateEncoderVisitor encoder = new StateEncoderVisitor();
+        for (Player p : players) p.accept(encoder);
+        for (Bullet b : bullets) b.accept(encoder);
+        for (Loot l : loot) l.accept(encoder);
+        return encoder.message(lastSpawnedId);
     }
 
     /** Null if the message is not a well-formed STATE. */

@@ -11,10 +11,15 @@ import command.SwitchMovementCommand;
 import game.Loot;
 import game.World;
 import game.WorldGenerator;
+import iterator.GameIterator;
+import iterator.ListIndexIterator;
+import iterator.PlayerMapIterator;
 import observer.PlayerEvent;
 import prototype.Bullet;
 import singleton.Logger;
 import strategy.WeaponType;
+import visitor.GameObjectVisitor;
+import visitor.MatchStatisticsVisitor;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,6 +36,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GameFacade {
     private static final long LOOT_SPAWN_INTERVAL = 5000;
+    /** How often the match summary from {@link MatchStatisticsVisitor} is written to the log. */
+    private static final long STATISTICS_INTERVAL = 30000;
     /** How many of a player's most recent commands are undone when a packet is flagged as invalid. */
     private static final int INVALID_PACKET_UNDO_COUNT = 20;
 
@@ -43,6 +50,7 @@ public final class GameFacade {
     private final Random random = new Random();
     private long nextBulletId = 1;
     private long nextLootSpawnAt = -1;
+    private long nextStatisticsAt = -1;
     private int lastSpawnedId;
 
     public GameFacade(AbstractFactory factory) {
@@ -109,12 +117,17 @@ public final class GameFacade {
 
         List<Integer> killed = new ArrayList<>();
         synchronized (bullets) {
-            for (Bullet b : bullets) {
+            GameIterator<Bullet> bulletIterator = new ListIndexIterator<>(bullets);
+            GameIterator<Player> playerIterator = new PlayerMapIterator(players);
+            while (bulletIterator.hasNext()) {
+                Bullet b = bulletIterator.next();
                 if (!b.alive) continue;
                 b.update(world);
                 if (!b.alive) continue;
 
-                for (Player p : players.values()) {
+                playerIterator.reset();
+                while (playerIterator.hasNext()) {
+                    Player p = playerIterator.next();
                     if (p.id == b.ownerId || p.health <= 0) continue;
                     if (Math.hypot(p.x - b.x, p.y - b.y) < p.radius + 5) {
                         p.damage(b.effectiveDamage());
@@ -130,7 +143,37 @@ public final class GameFacade {
             }
             bullets.removeIf(b -> !b.alive);
         }
+
+        if (nextStatisticsAt < 0) nextStatisticsAt = now + STATISTICS_INTERVAL;
+        if (now >= nextStatisticsAt) {
+            Logger.getInstance().log(statistics().summary());
+            nextStatisticsAt = now + STATISTICS_INTERVAL;
+        }
         return killed;
+    }
+
+    /**
+     * Visitor object structure: lets the visitor visit every player, bullet and pickup. Each collection is
+     * walked with the iterator for its own data structure (hash map, list, list).
+     */
+    public synchronized void visit(GameObjectVisitor visitor) {
+        GameIterator<Player> playerIterator = new PlayerMapIterator(players);
+        while (playerIterator.hasNext()) playerIterator.next().accept(visitor);
+        synchronized (bullets) {
+            GameIterator<Bullet> bulletIterator = new ListIndexIterator<>(bullets);
+            while (bulletIterator.hasNext()) bulletIterator.next().accept(visitor);
+        }
+        synchronized (world.getLoot()) {
+            GameIterator<Loot> lootIterator = new ListIndexIterator<>(world.getLoot());
+            while (lootIterator.hasNext()) lootIterator.next().accept(visitor);
+        }
+    }
+
+    /** A summary of the match right now, gathered by a {@link MatchStatisticsVisitor}. */
+    public synchronized MatchStatisticsVisitor statistics() {
+        MatchStatisticsVisitor statistics = new MatchStatisticsVisitor();
+        visit(statistics);
+        return statistics;
     }
 
     /** Removes a player (disconnect or death), unsubscribing observers first. Unknown ids are ignored. */

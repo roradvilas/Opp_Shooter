@@ -1,10 +1,12 @@
 package prototype;
 
 import game.World;
+import visitor.GameObject;
+import visitor.GameObjectVisitor;
 
 import java.util.Objects;
 
-public class Bullet implements Cloneable {
+public class Bullet implements Cloneable, GameObject {
     public long id;
     public int ownerId;
     public double x, y, vx, vy;
@@ -21,6 +23,8 @@ public class Bullet implements Cloneable {
 
     public static CopyMode getCopyMode() { return copyMode; }
     public static void setCopyMode(CopyMode mode) { copyMode = Objects.requireNonNull(mode); }
+
+    @Override public void accept(GameObjectVisitor visitor) { visitor.visitBullet(this); }
 
     public BulletModifiers modifiers() { return modifiers; }
     public int effectiveDamage() { return damage + modifiers.getDamageBonus(); }

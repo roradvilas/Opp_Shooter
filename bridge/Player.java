@@ -14,13 +14,15 @@ import strategy.MovementType;
 import strategy.Walk;
 import strategy.WeaponStrategy;
 import strategy.WeaponType;
+import visitor.GameObject;
+import visitor.GameObjectVisitor;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.LongSupplier;
 
-public class Player implements PlayerSubject {
+public class Player implements PlayerSubject, GameObject {
     public final int id;
     public double x, y;
     public int radius = 16;
@@ -52,6 +54,8 @@ public class Player implements PlayerSubject {
     private void publish(PlayerEvent.Type type, int amount) {
         notifyObservers(new PlayerEvent(id, type, amount));
     }
+
+    @Override public void accept(GameObjectVisitor visitor) { visitor.visitPlayer(this); }
 
     public Armor getArmor() { return armor; }
     public void setArmor(Armor armor) { this.armor = Objects.requireNonNull(armor); }

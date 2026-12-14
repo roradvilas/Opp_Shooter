@@ -5,9 +5,12 @@ import bridge.Player;
 import bridge.PlayerType;
 import facade.GameFacade;
 import facade.PlayerInput;
+import iterator.GameIterator;
 import strategy.MovementType;
 import strategy.WeaponType;
+import visitor.NearestTargetVisitor;
 
+import java.awt.Point;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,9 +46,12 @@ public final class BotController {
         cols = world.getWidth() / World.TILE;
         rows = world.getHeight() / World.TILE;
         open = new boolean[rows][cols];
-        for (int ty = 0; ty < rows; ty++)
-            for (int tx = 0; tx < cols; tx++)
-                open[ty][tx] = !world.isWall(tx * World.TILE, ty * World.TILE);
+        for (boolean[] row : open) Arrays.fill(row, true);
+        GameIterator<Point> walls = world.wallTiles();
+        while (walls.hasNext()) {
+            Point wall = walls.next();
+            open[wall.y][wall.x] = false;
+        }
     }
 
     /** Respawns missing bots, then gives every bot one tick of input chasing its closest human. */
@@ -60,7 +66,7 @@ public final class BotController {
         Map<Integer, int[][]> routes = new HashMap<>();
         for (int id : botIds) {
             Player bot = find(all, id);
-            Player target = closestHuman(all, bot);
+            Player target = closestHuman(bot);
             if (bot == null || target == null) continue;
             int[][] route = routes.computeIfAbsent(tileY(target) * cols + tileX(target),
                     k -> distancesFrom(tileX(target), tileY(target)));
@@ -73,16 +79,12 @@ public final class BotController {
         return null;
     }
 
-    private Player closestHuman(List<Player> players, Player bot) {
+    /** Visits every game object with a {@link NearestTargetVisitor} that ignores the bots themselves. */
+    private Player closestHuman(Player bot) {
         if (bot == null) return null;
-        Player closest = null;
-        double best = Double.MAX_VALUE;
-        for (Player p : players) {
-            if (botIds.contains(p.id) || p.health <= 0) continue;
-            double distance = Math.hypot(p.x - bot.x, p.y - bot.y);
-            if (distance < best) { best = distance; closest = p; }
-        }
-        return closest;
+        NearestTargetVisitor nearest = new NearestTargetVisitor(bot, botIds::contains);
+        game.visit(nearest);
+        return nearest.nearest();
     }
 
     private PlayerInput chase(Player bot, Player target, int[][] route) {
