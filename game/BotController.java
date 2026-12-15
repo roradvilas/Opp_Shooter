@@ -3,6 +3,7 @@ package game;
 import bridge.ArmorType;
 import bridge.Player;
 import bridge.PlayerType;
+import composite.BotUnit;
 import facade.GameFacade;
 import facade.PlayerInput;
 import iterator.GameIterator;
@@ -12,7 +13,6 @@ import visitor.NearestTargetVisitor;
 
 import java.awt.Point;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -20,7 +20,8 @@ import java.util.Map;
 
 /**
  * Server-side bots. They play through the same {@link GameFacade} calls a network client uses
- * (spawn, applyInput) and always walk toward the closest human player, routing around walls.
+ * (spawn, applyInput) and walk toward a human player, routing around walls. Composite client: it drives one
+ * {@link BotUnit}, a single bot or a squad, without knowing which.
  */
 public final class BotController {
     /** Bots stop this close to their target instead of jittering on top of it. */
@@ -33,14 +34,19 @@ public final class BotController {
     private static final int[][] STEPS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     private final GameFacade game;
-    private final List<Integer> botIds = new ArrayList<>();
+    private final BotUnit root;
+    private final List<Integer> botIds;
+    /** Players and routes for the current tick, so bots chasing the same tile share one search. */
+    private List<Player> players = List.of();
+    private final Map<Integer, int[][]> routes = new HashMap<>();
     /** The map is rebuilt from the shared seed, exactly like a client does, to find routes. */
     private final boolean[][] open;
     private final int cols, rows;
 
-    public BotController(GameFacade game, int count) {
+    public BotController(GameFacade game, BotUnit root) {
         this.game = game;
-        for (int i = 1; i <= count; i++) botIds.add(-i);
+        this.root = root;
+        this.botIds = root.ids();
 
         World world = new WorldGenerator().seed(game.worldSeed()).generate();
         cols = world.getWidth() / World.TILE;
@@ -54,27 +60,28 @@ public final class BotController {
         }
     }
 
-    /** Respawns missing bots, then gives every bot one tick of input chasing its closest human. */
+    /** One tick for every bot: the bot tree decides who chases whom, {@link #drive} moves each bot. */
     public void update(long now) {
-        PlayerType[] types = PlayerType.values();
-        for (int i = 0; i < botIds.size(); i++) {
-            int id = botIds.get(i);
-            if (!game.hasPlayer(id)) game.spawn(id, types[i % types.length], WeaponType.ASSAULT_RIFLE, ArmorType.PLATED);
-        }
-
-        List<Player> all = game.players();
-        Map<Integer, int[][]> routes = new HashMap<>();
-        for (int id : botIds) {
-            Player bot = find(all, id);
-            Player target = closestHuman(bot);
-            if (bot == null || target == null) continue;
-            int[][] route = routes.computeIfAbsent(tileY(target) * cols + tileX(target),
-                    k -> distancesFrom(tileX(target), tileY(target)));
-            game.applyInput(id, chase(bot, target, route), now);
-        }
+        players = game.players();
+        routes.clear();
+        root.update(this, now, null);
     }
 
-    private Player find(List<Player> players, int id) {
+    /** Respawns the bot if it is missing, then gives it one tick of input chasing the target (or its closest human). */
+    public void drive(int id, PlayerType type, Player target, long now) {
+        Player bot = game.hasPlayer(id) ? find(id) : game.spawn(id, type, WeaponType.ASSAULT_RIFLE, ArmorType.PLATED);
+        if (target == null) target = closestHuman(bot);
+        if (bot == null || target == null) return;
+        Player chased = target;
+        int[][] route = routes.computeIfAbsent(tileY(chased) * cols + tileX(chased),
+                k -> distancesFrom(tileX(chased), tileY(chased)));
+        game.applyInput(id, chase(bot, chased, route), now);
+    }
+
+    /** The human closest to the given bot, or null if that bot is not in the match. */
+    public Player closestHuman(int botId) { return closestHuman(find(botId)); }
+
+    private Player find(int id) {
         for (Player p : players) if (p.id == id) return p;
         return null;
     }

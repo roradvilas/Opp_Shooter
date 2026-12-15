@@ -7,6 +7,8 @@ import facade.PlayerInput;
 import facade.Protocol;
 import observer.PlayerEvent;
 import observer.PlayerObserver;
+import proxy.ClientGameProxy;
+import proxy.GameService;
 import singleton.Logger;
 
 import java.io.IOException;
@@ -84,7 +86,7 @@ public class GameServer {
 
     private synchronized void update(long now) {
         if (bots != null) bots.update(now);
-        for (Client c : clients.values()) game.applyInput(c.id, c.input, now);
+        for (Client c : clients.values()) c.game.applyInput(c.id, c.input, now);
 
         for (int id : game.tick(now)) {
             Client victim = clients.get(id);
@@ -115,12 +117,12 @@ public class GameServer {
         if (!clients.containsKey(client.id)) return;
         Protocol.SpawnRequest request = Protocol.parseSpawn(msg);
         if (request != null) {
-            if (game.hasPlayer(client.id)) return;
-            Player player = game.spawn(client.id, request.type(), request.weapon(), request.armor());
+            Player player = client.game.spawn(client.id, request.type(), request.weapon(), request.armor());
+            if (player == null) return;
             player.addObserver(client);
             client.input = PlayerInput.idle(player.x + 100, player.y);
             client.send(Protocol.SPAWNED);
-        } else if (game.hasPlayer(client.id)) {
+        } else {
             PlayerInput input = Protocol.parseInput(msg);
             if (input != null) client.input = input;
         }
@@ -129,10 +131,13 @@ public class GameServer {
     private class Client implements Runnable, PlayerObserver {
         final int id;
         final WebSocketServer ws;
+        /** Protection proxy: this connection can only act on its own player. */
+        final GameService game;
         volatile PlayerInput input = PlayerInput.idle(0, 0);
 
         Client(int id, WebSocketServer ws) {
             this.id = id; this.ws = ws;
+            this.game = new ClientGameProxy(id, GameServer.this.game);
         }
 
         void send(String text) throws IOException { ws.sendText(text); }

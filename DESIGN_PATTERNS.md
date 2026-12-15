@@ -25,6 +25,8 @@ classes described.
 | p. Chain of Responsibility, chain of 4+ elements | `chain` | abstract `LootHandler` with a `successorsList` and the `final` forwarding method `handleRequest()`; 5 handlers `AmmoLootHandler` → `HealthLootHandler` → `RapidFireLootHandler` → `DamageBoostLootHandler` → `ShieldLootHandler`, built by `LootChain`; client `Player.collectLoot`. |
 | q. Memento, secure restore | `memento` | narrow interface `PlayerMemento` (no methods); private wide interface `WideMemento` and private memento records nested in originator `Player`; `restore()` accepts only the player's own mementos; caretakers are the commands and `CommandInvoker`; client `GameFacade`. |
 | r. State, 4+ states, state diagram | `state` | `PlayerState`; `SpawnProtectedState`, `NormalState`, `WoundedState`, `DeadState`; context `Player`; diagram and comparison with Strategy below. |
+| s. Composite | `composite` | component `BotUnit`, leaf `Bot`, composite `BotSquad` (holds bots or squads); client `game.BotController`; a squad chases one shared target. |
+| t. Proxy, speed and memory measured | `proxy` | subject `GameService`, real subject `facade.GameFacade`; protection proxy `ClientGameProxy` (one per connection, in `game.GameServer`); virtual proxy `LazyGameProxy` (delayed creation); measurements by `ProxyDemo` (below). |
 
 `Player`, `PlayerType` and the three player classes are in `bridge` because they are the Bridge
 abstraction. `Bullet` is in `prototype`. State they expose (`Player.health`, `Bullet.damage`, ...)
@@ -812,6 +814,118 @@ t=5.099s                      body still in the world
 t=5.1s                        removed; the server sends DIED and the client shows the respawn screen
 ```
 
+## Composite
+
+Package `composite`, client `game.BotController`. Training mode's bots form a tree: a `BotSquad` holds
+`BotUnit`s, which are single `Bot`s or other squads. `BotController` holds one root `BotUnit` and calls
+`root.update(this, now, null)` every tick without knowing whether it is a bot or a squad.
+
+| Class | Role | `ids()` | `update(bots, now, target)` |
+| --- | --- | --- | --- |
+| `BotUnit` | component (interface) | ids of every bot in the unit | one tick of play; `target` null = choose your own |
+| `Bot` (record: id, class) | leaf | `[id]` | `bots.drive(...)`: respawn if missing, then chase `target` (or its own closest human) |
+| `BotSquad` (name, members) | composite | members' ids, flattened | if `target` is null, take the human closest to the leader (first bot), then pass that one target to every member |
+
+So a whole squad focuses one player, and a squad inside a squad follows its parent's target. Training mode
+builds `BotSquad("Alpha")` with `Bot(-1, HEAVY)` and `Bot(-2, NORMAL)` in `ServerMain`. A deeper tree is only a
+different build, for example:
+
+```java
+new BotSquad("Army")
+    .add(new BotSquad("Alpha").add(new Bot(-1, PlayerType.HEAVY)).add(new Bot(-2, PlayerType.LIGHT)))
+    .add(new Bot(-3, PlayerType.NORMAL));   // ids() = [-1, -2, -3]
+```
+
+**Safety vs transparency.** `add` and `remove` are only on `BotSquad`, not on `BotUnit` (the safe variant). A
+leaf therefore cannot be asked to `add` (in the lecture's file system example, `FileObject.add` throws
+`UnsupportedOperationException` at runtime), but code that builds a tree must know it holds a `BotSquad`.
+The client only needs `ids()` and `update()`, which make sense for both.
+
+**Composite vs Decorator.** Both wrap objects of the component type. A decorator wraps exactly one and
+changes its behaviour (`RapidFire(Pistol)` is still one weapon), while a composite holds many and makes the
+group look like one object (a squad is driven exactly like a bot).
+
+**Changing the implementation (defense cheat sheet): safety → transparency.**
+1. In `BotUnit`, add `default BotUnit add(BotUnit member) { throw new UnsupportedOperationException("a bot has no members"); }`
+   and `default void remove(BotUnit member) { throw new UnsupportedOperationException("a bot has no members"); }`.
+2. In `BotSquad`, put `@Override` on `add` and `remove`; `add` can keep returning `BotSquad` (a covariant return),
+   so the chained `add(...)` calls in `ServerMain` still compile.
+3. Now `BotUnit unit = new Bot(...); unit.add(...)` compiles but throws at runtime (transparent: one interface
+   for everything, the error moves from compile time to run time). Safe, the current version: the same line does
+   not compile. Undo the three steps to go back.
+
+## Proxy
+
+Package `proxy`. `GameService` is the subject, with the operations one network client can trigger:
+`worldSeed`, `hasPlayer`, `spawn`, `applyInput`, `remove`. `facade.GameFacade` is the real subject.
+`ClientGameProxy` is a **protection proxy**: `GameServer` gives each connection its own
+`new ClientGameProxy(clientId, gameFacade)` and sends that client's spawn and input through it.
+
+| Call | Proxy check | When refused |
+| --- | --- | --- |
+| `spawn(id, ...)` | `id` is the connection's own, and that player is not alive | logged, returns `null`, the real game is not called |
+| `applyInput(id, ...)`, `remove(id)` | `id` is the connection's own | logged and ignored |
+| `worldSeed()`, `hasPlayer(id)` | none | passed through |
+
+The "already alive" check used to sit in `GameServer.handleMessage`; now the proxy guards access and
+`GameServer` only checks for `null`. The server loop itself (`tick`, `stateMessage`, `disconnect`
+cleanup) still calls the facade directly because it is not acting for one client. The bots also use the
+facade directly, since they are trusted server code.
+
+| | Proxy | Decorator | Adapter |
+| --- | --- | --- | --- |
+| Interface | same as the subject (`GameService`) | same as the component | different from the adaptee |
+| Purpose | control **access** to one object | **add** behaviour | **convert** an interface |
+| Wrapping | one layer, made by the server per connection | stacks (`Logging(DamageBoost(RapidFire(...)))`) | one layer |
+| Here | `ClientGameProxy` refuses foreign or duplicate calls | weapon power-ups | `LaserGunAdapter` |
+
+**Virtual proxy (delayed creation).** `LazyGameProxy` takes a `Supplier` of the real game and builds it
+(factory plus generated world) only on the first call, like `ImageProxy` in the lecture sample;
+`isCreated()` shows whether that has happened. `facade.ClientFacade` already works like a remote proxy for
+the server (the client calls methods and the messages go over the WebSocket).
+
+### Speed and memory: `proxy.ProxyDemo`
+
+```bash
+java -cp out proxy.ProxyDemo
+```
+
+The demo creates 200 real games and then 200 unused `LazyGameProxy`s. It times 1,000,000 `applyInput` calls
+made directly and through `ClientGameProxy` (after a warm-up), and it measures 100,000 `ClientGameProxy`
+objects. Memory is the heap in use after `System.gc()` (it includes the list's 4-byte reference). Captured
+output (JDK 17+, Windows 11):
+
+```text
+=== Virtual proxy: 200 games created ===
+real GameFacade                   11.26 ms       693,568 bytes  (3,467 bytes each)
+LazyGameProxy (not used yet)       1.46 ms         3,496 bytes  (17 bytes each)
+first call on one proxy creates the game: 0.10 ms, created=true
+
+=== Protection proxy: 1000000 applyInput calls ===
+direct GameFacade: 23.7 ns/call
+ClientGameProxy:   23.9 ns/call (+0.7%)
+ClientGameProxy                    2.20 ms     2,025,864 bytes  (20 bytes each)
+```
+
+| | Time | Memory |
+| --- | --- | --- |
+| Virtual proxy instead of 200 games | ~8× faster to create (11.3 → 1.5 ms) | ~200× less (3,467 → 17 bytes per game) until first use |
+| Protection proxy per call | +1 to +10 % over runs (one id check and one extra call, ~0.2–2.5 ns) | 20 bytes per connection |
+
+The virtual proxy pays the creation cost only for games that are actually used. The protection proxy's
+checks cost about as much as noise between runs. Timings vary from run to run; the byte counts do not.
+
+**Changing the implementation (defense cheat sheet).** All the variants implement `GameService`, so
+`GameServer` only changes in the one `new ClientGameProxy(id, GameServer.this.game)` line.
+- *security*: add a rule to `ClientGameProxy`. For example, refuse a spawn of `PlayerType.HEAVY`, or refuse
+  input with `NaN` mouse coordinates, by returning before `real....` is called.
+- *added functionality*: in a method of `ClientGameProxy`, do extra work around the real call. For example,
+  count calls, or log and time `spawn` with `Logger.getInstance().log(...)`, then call `real`.
+- *delayed creation*: `LazyGameProxy` already exists; to put it in front of the game, pass
+  `new LazyGameProxy(() -> new GameFacade(new CombatFactory()))` wherever a `GameService` is needed.
+- proxies can be chained, like the lecture's `ImageProxy(admin)`:
+  `new ClientGameProxy(id, new LazyGameProxy(...))`.
+
 ## Class diagram
 
 ```mermaid
@@ -905,6 +1019,16 @@ classDiagram
     PlayerState <|.. NormalState
     PlayerState <|.. WoundedState
     PlayerState <|.. DeadState
+    BotUnit <|.. Bot
+    BotUnit <|.. BotSquad
+    BotSquad o-- BotUnit : members
+    BotController --> BotUnit : root
+    GameService <|.. GameFacade
+    GameService <|.. ClientGameProxy
+    ClientGameProxy --> GameService : real
+    GameService <|.. LazyGameProxy
+    LazyGameProxy --> GameService : creates on first use
+    GameServer --> ClientGameProxy : per client
 ```
 
 ## Running it
@@ -917,4 +1041,4 @@ java -cp out game.ServerMain --training   # or without the flag for combat mode
 java -cp out game.Main                    # one or more clients
 ```
 
-In training mode two bots (ids -1 and -2) walk toward the closest player around walls and stop next to it.
+In training mode a squad of two bots (ids -1 and -2) walks toward the player closest to the squad leader around walls and stops next to it.

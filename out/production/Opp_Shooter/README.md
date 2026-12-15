@@ -39,8 +39,8 @@ The server constructs selected loadouts inside `GameFacade`: a concrete
 `PlayerBuilder` (`CombatPlayerBuilder` or `TrainingPlayerBuilder`) internally to equip it.
 
 In training mode the server also randomly flags a move as an invalid packet and undoes the player's last 20 commands
-(the HUD shows "Invalid packet: undid last 20 commands"). Two server-side bots always walk toward the closest player (routing around
-walls) and stop next to them; they do not shoot.
+(the HUD shows "Invalid packet: undid last 20 commands"). Two server-side bots form a squad: both walk toward the player closest to the squad
+leader (routing around walls) and stop next to them; they do not shoot.
 
 Move with WASD. Hold Ctrl to Sneak (50% of class speed), Shift to Sprint (150%),
 or Space to Dash (300% for 150 ms, with a one-second cooldown). Walk uses the

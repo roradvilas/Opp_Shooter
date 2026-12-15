@@ -16,6 +16,7 @@ import iterator.ListIndexIterator;
 import iterator.PlayerMapIterator;
 import observer.PlayerEvent;
 import prototype.Bullet;
+import proxy.GameService;
 import singleton.Logger;
 import state.DeadState;
 import strategy.WeaponType;
@@ -35,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * the world, bullets, loot, factories, builders or per-player command history directly.
  * Callers must not use it from several threads at once without their own lock (GameServer serializes access).
  */
-public final class GameFacade {
+public final class GameFacade implements GameService {
     private static final long LOOT_SPAWN_INTERVAL = 5000;
     /** How often the match summary from {@link MatchStatisticsVisitor} is written to the log. */
     private static final long STATISTICS_INTERVAL = 30000;
