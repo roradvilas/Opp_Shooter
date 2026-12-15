@@ -6,7 +6,11 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 
-/** Invoker: runs commands and remembers the most recent {@value #CAPACITY} so they can be undone. */
+/**
+ * Invoker: runs commands and remembers the most recent {@value #CAPACITY} so they can be undone. Together with the
+ * commands it is the Memento caretaker: the history is the collection of the mementos the commands hold, capped so
+ * it cannot grow without limit, and {@link #undo(int)} decides how far to roll back.
+ */
 public final class CommandInvoker {
     public static final int CAPACITY = 100;
 

@@ -1,16 +1,16 @@
 package command;
 
 import bridge.Player;
-import strategy.MovementStrategy;
+import memento.PlayerMemento;
 import strategy.MovementType;
 
 import java.util.Objects;
 
+/** Memento caretaker: keeps the player's movement memento from before the switch and hands it back on undo. */
 public final class SwitchMovementCommand implements Command {
     private final Player player;
     private final MovementType type;
-    private MovementType oldType;
-    private MovementStrategy oldStrategy;
+    private PlayerMemento before;
 
     public SwitchMovementCommand(Player player, MovementType type) {
         this.player = Objects.requireNonNull(player);
@@ -18,14 +18,14 @@ public final class SwitchMovementCommand implements Command {
     }
 
     @Override public String execute() {
-        oldType = player.getMovementType();
-        oldStrategy = player.getMovement();
+        MovementType oldType = player.getMovementType();
+        before = player.saveMovement();
         player.setMovement(type);
         return "Player " + player.id + " movement " + oldType + " -> " + type;
     }
 
     @Override public String undo() {
-        player.equipMovement(oldType, oldStrategy);
-        return "Player " + player.id + " movement restored to " + oldType;
+        player.restore(before);
+        return "Player " + player.id + " movement restored to " + player.getMovementType();
     }
 }

@@ -17,6 +17,7 @@ import iterator.PlayerMapIterator;
 import observer.PlayerEvent;
 import prototype.Bullet;
 import singleton.Logger;
+import state.DeadState;
 import strategy.WeaponType;
 import visitor.GameObjectVisitor;
 import visitor.MatchStatisticsVisitor;
@@ -94,7 +95,7 @@ public final class GameFacade {
     public synchronized void applyInput(int id, PlayerInput input, long now) {
         Player p = players.get(id);
         CommandInvoker invoker = invokers.get(id);
-        if (p == null || p.health <= 0) return;
+        if (p == null || !p.getState().acceptsInput()) return;
 
         if (input.movement() != p.getMovementType()) invoker.run(new SwitchMovementCommand(p, input.movement()));
         if (input.w() || input.s() || input.a() || input.d()) {
@@ -107,15 +108,26 @@ public final class GameFacade {
         collectLoot(p);
     }
 
-    /** Spawns timed loot and advances bullets. Returns the ids of players killed during this tick. */
+    /**
+     * Updates every player's state, removes dead bodies that have stayed long enough, spawns timed loot and
+     * advances bullets. Returns the ids of the players removed this tick (their death is over).
+     */
     public synchronized List<Integer> tick(long now) {
+        List<Integer> killed = new ArrayList<>();
+        GameIterator<Player> stateIterator = new PlayerMapIterator(players);
+        while (stateIterator.hasNext()) {
+            Player p = stateIterator.next();
+            p.update(now);
+            if (DeadState.isBodyExpired(p, now)) killed.add(p.id);
+        }
+        for (int id : killed) remove(id);
+
         if (nextLootSpawnAt < 0) nextLootSpawnAt = now + LOOT_SPAWN_INTERVAL;
         if (now >= nextLootSpawnAt) {
             world.spawnLoot(random);
             nextLootSpawnAt = now + LOOT_SPAWN_INTERVAL;
         }
 
-        List<Integer> killed = new ArrayList<>();
         synchronized (bullets) {
             GameIterator<Bullet> bulletIterator = new ListIndexIterator<>(bullets);
             GameIterator<Player> playerIterator = new PlayerMapIterator(players);
@@ -128,15 +140,13 @@ public final class GameFacade {
                 playerIterator.reset();
                 while (playerIterator.hasNext()) {
                     Player p = playerIterator.next();
-                    if (p.id == b.ownerId || p.health <= 0) continue;
+                    // The player's state decides whether the bullet stops here (and whether it does damage).
+                    if (p.id == b.ownerId || !p.getState().blocksBullets()) continue;
                     if (Math.hypot(p.x - b.x, p.y - b.y) < p.radius + 5) {
                         p.damage(b.effectiveDamage());
                         b.alive = false;
-                        if (p.health == 0) {
-                            remove(p.id);
-                            killed.add(p.id);
+                        if (p.isDead())
                             Logger.getInstance().log("Player " + p.id + " was killed by player " + b.ownerId);
-                        }
                         break;
                     }
                 }
