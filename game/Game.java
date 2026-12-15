@@ -8,6 +8,7 @@ import facade.GameState;
 import facade.PlayerInput;
 import facade.PlayerView;
 import observer.PlayerEvent;
+import state.PlayerStateType;
 import strategy.WeaponType;
 
 import javax.swing.*;
@@ -239,6 +240,11 @@ public class Game extends JPanel implements Runnable, ClientFacade.Listener {
                 g.setColor(Color.WHITE);
                 g.fillRect(sx - 2, sy - 6, 4, 12);
                 g.fillRect(sx - 6, sy - 2, 12, 4);
+            } else if (p.type() == LootType.SHIELD) {
+                g.setColor(new Color(60, 220, 230));
+                g.fillRect(sx - 8, sy - 8, 16, 16);
+                g.setColor(new Color(20, 70, 80));
+                g.drawOval(sx - 5, sy - 5, 10, 10);
             } else {
                 g.setColor(p.type() == LootType.RAPID_FIRE ? new Color(70, 140, 235) : new Color(220, 60, 60));
                 g.fillRect(sx - 8, sy - 8, 16, 16);
@@ -256,10 +262,29 @@ public class Game extends JPanel implements Runnable, ClientFacade.Listener {
     }
 
     private void drawPlayer(Graphics2D g, PlayerView p) {
-        if (p.hp() <= 0) return;
         int sx = (int)p.x() - cameraX, sy = (int)p.y() - cameraY;
+        if (p.state() == PlayerStateType.DEAD) {
+            drawBody(g, p, sx, sy);
+            return;
+        }
+        boolean blink = System.currentTimeMillis() / 150 % 2 == 0;
         g.setColor(p.id() == myId ? new Color(55,140,220) : new Color(220,75,180));
         g.fillOval(sx - 16, sy - 16, 32, 32);
+        Stroke stroke = g.getStroke();
+        g.setStroke(new BasicStroke(2));
+        if (p.state() == PlayerStateType.SPAWN_PROTECTED && blink) {
+            g.setColor(Color.WHITE);
+            g.drawOval(sx - 21, sy - 21, 42, 42);
+        }
+        if (p.shield() > 0) {
+            g.setColor(new Color(60, 220, 230));
+            g.drawOval(sx - 19, sy - 19, 38, 38);
+        }
+        if (p.state() == PlayerStateType.WOUNDED && blink) {
+            g.setColor(new Color(255, 40, 40));
+            g.drawOval(sx - 17, sy - 17, 34, 34);
+        }
+        g.setStroke(stroke);
 
         double angle = p.angle();
         if (p.id() == myId) angle = Math.atan2(input.getMouseY() - sy, input.getMouseX() - sx);
@@ -270,6 +295,10 @@ public class Game extends JPanel implements Runnable, ClientFacade.Listener {
         weaponGraphics.fillRect(8, -3, 20, 6);
         weaponGraphics.dispose();
 
+        if (p.shield() > 0) {
+            g.setColor(new Color(60, 220, 230));
+            g.fillRect(sx - 20, sy - 34, 40 * p.shield() / LootType.SHIELD.amount(), 4);
+        }
         g.setColor(Color.RED);
         g.fillRect(sx - 20, sy - 28, 40, 5);
         g.setColor(Color.GREEN);
@@ -287,9 +316,34 @@ public class Game extends JPanel implements Runnable, ClientFacade.Listener {
         g.drawString(label, sx - g.getFontMetrics().stringWidth(label) / 2, sy + 34);
     }
 
+    /** A dead player's body: grey, crossed out, for the few seconds before the server removes it. */
+    private void drawBody(Graphics2D g, PlayerView p, int sx, int sy) {
+        g.setColor(new Color(90, 90, 95));
+        g.fillOval(sx - 16, sy - 16, 32, 32);
+        Stroke stroke = g.getStroke();
+        g.setStroke(new BasicStroke(3));
+        g.setColor(new Color(160, 40, 40));
+        g.drawLine(sx - 8, sy - 8, sx + 8, sy + 8);
+        g.drawLine(sx + 8, sy - 8, sx - 8, sy + 8);
+        g.setStroke(stroke);
+        g.setColor(Color.LIGHT_GRAY);
+        g.setFont(new Font("Arial", Font.BOLD, 12));
+        String label = "P" + p.id() + " DEAD";
+        g.drawString(label, sx - g.getFontMetrics().stringWidth(label) / 2, sy + 34);
+    }
+
+    private static String stateLabel(PlayerStateType state) {
+        return switch (state) {
+            case SPAWN_PROTECTED -> "Spawn protected";
+            case NORMAL -> "Normal";
+            case WOUNDED -> "Wounded (slowed)";
+            case DEAD -> "Dead";
+        };
+    }
+
     private void drawUI(Graphics2D g, PlayerView me) {
         g.setColor(new Color(0,0,0,175));
-        g.fillRect(15, 15, 300, 162);
+        g.fillRect(15, 15, 300, 187);
         g.setColor(Color.WHITE);
         g.setFont(new Font("Arial", Font.BOLD, 16));
 
@@ -300,17 +354,19 @@ public class Game extends JPanel implements Runnable, ClientFacade.Listener {
             g.drawString("Players: " + players.size(), 30, 115);
             g.drawString("Weapon: " + me.weapon(), 30, 140);
             drawArmorHud(g, me);
+            g.drawString(stateLabel(me.state()) + (me.shield() > 0 ? " | Shield " + me.shield() : ""), 30, 195);
         }
         g.setFont(new Font("Arial", Font.PLAIN, 13));
         g.drawString(connectionStatus, 700, 30);
         g.drawString("WASD move | Mouse shoot", 700, 48);
         g.drawString("Ctrl sneak | Shift sprint | Space dash", 650, 84);
         g.drawString("Blue = rapid fire, red = damage boost", 680, 102);
+        g.drawString("Cyan = shield (absorbs " + LootType.SHIELD.amount() + " damage)", 680, 120);
         g.drawString("Loot every 5s: gold = ammo, cross = health", 700, 66);
         if (System.currentTimeMillis() < notificationUntil) {
             g.setColor(new Color(240, 190, 60));
             g.setFont(new Font("Arial", Font.BOLD, 16));
-            g.drawString(notification, 30, 205);
+            g.drawString(notification, 30, 225);
         }
 
     }

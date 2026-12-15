@@ -1,14 +1,18 @@
 package bridge;
 
-import decorator.DamageBoostDecorator;
-import decorator.RapidFireDecorator;
-import decorator.WeaponDecorator;
+import chain.LootChain;
+import chain.LootHandler;
 import game.LootType;
 import game.World;
+import memento.PlayerMemento;
 import observer.PlayerEvent;
 import observer.PlayerObserver;
 import observer.PlayerSubject;
 import prototype.Bullet;
+import singleton.Logger;
+import state.DeadState;
+import state.PlayerState;
+import state.SpawnProtectedState;
 import strategy.MovementStrategy;
 import strategy.MovementType;
 import strategy.Walk;
@@ -23,6 +27,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.LongSupplier;
 
 public class Player implements PlayerSubject, GameObject {
+    /** Chain of Responsibility: every pickup goes through this chain. Its handlers keep no data, so it is shared. */
+    private static final LootHandler LOOT_CHAIN = LootChain.standard();
+
     public final int id;
     public double x, y;
     public int radius = 16;
@@ -33,12 +40,18 @@ public class Player implements PlayerSubject, GameObject {
     private MovementType movementType = MovementType.WALK;
     private MovementStrategy movement = new Walk();
     public int health, ammo = 60, loot = 0;
+    /** Shield points from a SHIELD pickup; they absorb damage before armor and health. */
+    public int shield = 0;
     public long lastShot = 0;
     public double angle;
     public WeaponType weaponType = WeaponType.ASSAULT_RIFLE;
     private WeaponStrategy weapon = weaponType.createStrategy();
     private Armor armor = new NoArmor();
     private final List<PlayerObserver> observers = new CopyOnWriteArrayList<>();
+    /** State: what the player is right now; a new player starts protected. */
+    private PlayerState state = SpawnProtectedState.INSTANCE;
+    /** When the current state was entered; -1 until the first {@link #update} after a change. */
+    private long stateSince = -1;
 
     @Override public void addObserver(PlayerObserver observer) { observers.add(Objects.requireNonNull(observer)); }
     @Override public void removeObserver(PlayerObserver observer) { observers.remove(observer); }
@@ -56,6 +69,28 @@ public class Player implements PlayerSubject, GameObject {
     }
 
     @Override public void accept(GameObjectVisitor visitor) { visitor.visitPlayer(this); }
+
+    public PlayerState getState() { return state; }
+
+    /** Changes the state; called by the states themselves when they decide a transition. */
+    public void setState(PlayerState next) {
+        Objects.requireNonNull(next);
+        if (next == state) return;
+        Logger.getInstance().log("Player " + id + " state " + state.type() + " -> " + next.type());
+        state = next;
+        stateSince = -1;
+    }
+
+    /** How long the player has been in its current state. */
+    public long timeInState(long now) { return stateSince < 0 ? 0 : now - stateSince; }
+
+    public boolean isDead() { return state == DeadState.INSTANCE; }
+
+    /** One server tick: starts the clock of a newly entered state and lets the state make time-based transitions. */
+    public void update(long now) {
+        if (stateSince < 0) stateSince = now;
+        state.onTick(this, now);
+    }
 
     public Armor getArmor() { return armor; }
     public void setArmor(Armor armor) { this.armor = Objects.requireNonNull(armor); }
@@ -92,7 +127,8 @@ public class Player implements PlayerSubject, GameObject {
         double dy = (s ? 1 : 0) - (w ? 1 : 0);
         if (dx == 0 && dy == 0) return;
 
-        double movementSpeed = effectiveSpeed() * movement.speedMultiplier(this, now, true);
+        double movementSpeed = effectiveSpeed() * movement.speedMultiplier(this, now, true) * state.speedMultiplier();
+        if (movementSpeed <= 0) return;
 
         double len = Math.sqrt(dx * dx + dy * dy);
         dx = dx / len * movementSpeed;
@@ -119,8 +155,10 @@ public class Player implements PlayerSubject, GameObject {
     }
 
     public boolean canShoot(long now) {
-        return ammo >= weapon.bulletCount() && now - lastShot >= weapon.shootingDelay() && health > 0;
+        return state.canShoot() && ammo >= weapon.bulletCount() && now - lastShot >= weapon.shootingDelay();
     }
+
+    public WeaponStrategy getWeapon() { return weapon; }
 
     public void equipWeapon(WeaponType type, WeaponStrategy strategy) {
         weaponType = Objects.requireNonNull(type);
@@ -142,39 +180,85 @@ public class Player implements PlayerSubject, GameObject {
         return shot;
     }
 
+    /**
+     * Chain of Responsibility client: hands the pickup to the loot chain without knowing which handler takes it.
+     * True if it was picked up, false if it stays on the ground.
+     */
     public boolean collectLoot(LootType type) {
         Objects.requireNonNull(type);
-        if (health <= 0 || (type == LootType.HEALTH && health == maxHealth)) return false;
-        // Power-ups do not stack: one already worn is left on the ground.
-        if (type == LootType.RAPID_FIRE && WeaponDecorator.isApplied(weapon, RapidFireDecorator.class)) return false;
-        if (type == LootType.DAMAGE_BOOST && WeaponDecorator.isApplied(weapon, DamageBoostDecorator.class)) return false;
+        if (!state.acceptsInput() || !LOOT_CHAIN.handleRequest(this, type)) return false;
         loot++;
-        if (type == LootType.AMMO) {
-            ammo += type.amount();
-            publish(PlayerEvent.Type.LOOT_COLLECTED, type.amount());
-        } else if (type == LootType.HEALTH) {
-            int restored = Math.min(type.amount(), maxHealth - health);
-            health += restored;
-            publish(PlayerEvent.Type.HEALTH_COLLECTED, restored);
-        } else if (type == LootType.RAPID_FIRE) {
-            equipWeapon(weaponType, new RapidFireDecorator(weapon));
-            publish(PlayerEvent.Type.POWERUP, 0);
-        } else {
-            equipWeapon(weaponType, new DamageBoostDecorator(weapon));
-            publish(PlayerEvent.Type.POWERUP, 0);
-        }
+        state.onHealthChanged(this);
         return true;
     }
 
+    /** The shield absorbs damage first, then the armor, then health; the state decides whether a hit counts at all. */
     public void damage(int amount) {
-        if (amount <= 0 || health <= 0) return;
+        if (amount <= 0 || !state.canTakeDamage()) return;
+        if (shield > 0) {
+            int blocked = Math.min(shield, amount);
+            shield -= blocked;
+            amount -= blocked;
+            if (shield == 0) publish(PlayerEvent.Type.SHIELD_BROKEN, 0);
+            else if (amount == 0) publish(PlayerEvent.Type.SHIELD_HIT, blocked);
+            if (amount == 0) return;
+        }
         boolean wasBroken = armor.isBroken();
         int taken = armor.absorb(amount);
         armor.onHit(amount);
         int previous = health;
         health = Math.max(0, health - taken);
+        state.onHealthChanged(this);
         publish(PlayerEvent.Type.DAMAGED, previous - health);
         if (!wasBroken && armor.isBroken()) publish(PlayerEvent.Type.ARMOR_BROKEN, 0);
         if (health == 0) publish(PlayerEvent.Type.DIED, 0);
     }
+
+    // ---- Memento: Player is the originator ----
+
+    /** Creates a memento of the position, for undoing a move. */
+    public PlayerMemento savePosition() { return new PositionMemento(this, x, y); }
+
+    /** Creates a memento of ammo and the time of the last shot, for undoing a shot. */
+    public PlayerMemento saveShotState() { return new ShotMemento(this, ammo, lastShot); }
+
+    /** Creates a memento of the movement mode and its strategy object, for undoing a movement switch. */
+    public PlayerMemento saveMovement() { return new MovementMemento(this, movementType, movement); }
+
+    /**
+     * Restores the state a memento saved. The caretaker passes the narrow {@link PlayerMemento}; only here is it
+     * cast to the wide interface and read. Only a memento this player created is accepted.
+     */
+    public void restore(PlayerMemento memento) {
+        if (!(memento instanceof WideMemento wide) || wide.owner() != this)
+            throw new IllegalArgumentException("Player " + id + " can only restore its own mementos");
+        if (wide instanceof PositionMemento m) {
+            x = m.x();
+            y = m.y();
+        } else if (wide instanceof ShotMemento m) {
+            ammo = m.ammo();
+            lastShot = m.lastShot();
+        } else if (wide instanceof MovementMemento m) {
+            equipMovement(m.type(), m.strategy());
+        }
+    }
+
+    /**
+     * Memento, wide interface: the saved values, readable only by the originator. It is private, so outside
+     * {@code Player} the type cannot even be named, let alone cast to; everyone else sees the narrow
+     * {@link PlayerMemento}.
+     */
+    private interface WideMemento extends PlayerMemento {
+        /** The player that created this memento. */
+        Player owner();
+    }
+
+    /** Memento of the position. A record: final fields with getters and no setters, so it never changes. */
+    private record PositionMemento(Player owner, double x, double y) implements WideMemento {}
+
+    /** Memento of ammo and the time of the last shot. */
+    private record ShotMemento(Player owner, int ammo, long lastShot) implements WideMemento {}
+
+    /** Memento of the movement mode and the strategy object. */
+    private record MovementMemento(Player owner, MovementType type, MovementStrategy strategy) implements WideMemento {}
 }

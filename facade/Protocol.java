@@ -6,6 +6,7 @@ import bridge.PlayerType;
 import game.Loot;
 import game.LootType;
 import observer.PlayerEvent;
+import state.PlayerStateType;
 import prototype.Bullet;
 import strategy.MovementType;
 import strategy.WeaponType;
@@ -111,7 +112,9 @@ public final class Protocol {
                             p.length >= 10 ? WeaponType.valueOf(p[9]) : WeaponType.ASSAULT_RIFLE,
                             p.length >= 13 ? ArmorType.valueOf(p[10]) : ArmorType.NONE,
                             p.length >= 13 ? Integer.parseInt(p[11]) : 0,
-                            p.length >= 13 ? Integer.parseInt(p[12]) : 0));
+                            p.length >= 13 ? Integer.parseInt(p[12]) : 0,
+                            p.length >= 15 ? Integer.parseInt(p[13]) : 0,
+                            p.length >= 15 ? PlayerStateType.valueOf(p[14]) : PlayerStateType.NORMAL));
                 }
             }
 

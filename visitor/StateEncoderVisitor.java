@@ -20,7 +20,8 @@ public final class StateEncoderVisitor implements GameObjectVisitor {
                 .append(p.type.name()).append(',').append(p.maxHealth).append(',')
                 .append(p.angle).append(',').append(p.weaponType.name()).append(',')
                 .append(p.getArmor().type().name()).append(',').append(p.getArmor().durability()).append(',')
-                .append(p.getArmor().maxDurability());
+                .append(p.getArmor().maxDurability()).append(',').append(p.shield).append(',')
+                .append(p.getState().type().name());
     }
 
     @Override public void visitBullet(Bullet b) {

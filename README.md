@@ -46,14 +46,17 @@ Move with WASD. Hold Ctrl to Sneak (50% of class speed), Shift to Sprint (150%),
 or Space to Dash (300% for 150 ms, with a one-second cooldown). Walk uses the
 class's baseline speed. Dash cooldown persists when switching movement modes.
 
-Choose a loadout and click Spawn to enter the world. On death, your body disappears
-and the same screen returns with a Respawn button. You can change class and weapon
+Choose a loadout and click Spawn to enter the world. For the first 3 seconds after spawning you are
+protected (blinking white ring): bullets hit you but do no damage, and you cannot shoot yet. Below 30% of
+your maximum health you are wounded (blinking red ring) and move at 75% speed until a health pickup brings
+you back to 30% or more. On death your body stays on the map for 2 seconds (grey, crossed out; bullets fly
+through it), then it disappears and the same screen returns with a Respawn button. You can change class and weapon
 before each respawn; health, ammo, and collected loot reset. Aiming follows the
 mouse and is synchronized to other clients. Picked-up loot disappears for everyone.
 
 The map starts with no loot. The server spawns one pickup every five seconds on
 an open floor tile more than two tiles (80 pixels) from every existing pickup,
-randomly choosing one of four types with equal probability. This circular exclusion
+randomly choosing one of five types with equal probability. This circular exclusion
 radius applies to every type and includes positions exactly two tiles away.
 Gold boxes give 5 ammo; green boxes with a white cross restore up to 25 HP,
 capped at the selected class's maximum health. Blue boxes are a rapid-fire power-up
@@ -63,7 +66,8 @@ current weapon at runtime. Power-ups last until death or a weapon change, since 
 respawn builds a new player. They do not stack: a player already wearing a power-up
 leaves another of the same kind on the ground (different kinds can be combined), as
 full-health players do with health pickups. Every collected pickup increases the loot
-counter and shows a notification. Loot remains until collected; spawning is skipped
+counter and shows a notification. Cyan boxes are a shield: 40 shield points (cyan ring and bar)
+that absorb damage before armor and health; another shield is left on the ground until the current one is used up. Loot remains until collected; spawning is skipped
 when no floor tile satisfies the spacing rule.
 
 Weapons implement `WeaponStrategy` and share the server's bullet ID counter and
@@ -101,10 +105,10 @@ Console messages use the singleton `Logger` via `Logger.getInstance().log(text)`
 Protocol:
 - client -> server: `INPUT|w|s|a|d|shoot|mouseWorldX|mouseWorldY|movement` (SNEAK, WALK, SPRINT, DASH; legacy messages without movement select WALK)
 - client -> server: `SPAWN|class|weapon|armor` (accepted only when not alive; armor is NONE, KEVLAR or PLATED and defaults to KEVLAR when omitted)
-- server -> client: `STATE|highestSpawnedPlayerId|id,x,y,hp,ammo,loot,type,maxHealth,angle,weapon,armor,armorDurability,armorMax;...|bulletId,x,y;...|lootX,lootY,lootType;...`
+- server -> client: `STATE|highestSpawnedPlayerId|id,x,y,hp,ammo,loot,type,maxHealth,angle,weapon,armor,armorDurability,armorMax,shield,state;...|bulletId,x,y;...|lootX,lootY,lootType;...` (state is SPAWN_PROTECTED, NORMAL, WOUNDED or DEAD)
 - server -> client: `WELCOME|playerId|mapSeed`
-- server -> client: `EVENT|type|amount` (DAMAGED, DIED, LOOT_COLLECTED, HEALTH_COLLECTED, AMMO_EMPTY, POWERUP, ARMOR_BROKEN, UNDO_COMPLETED)
-- server -> client: `SPAWNED` or `DIED`
+- server -> client: `EVENT|type|amount` (DAMAGED, DIED, LOOT_COLLECTED, HEALTH_COLLECTED, AMMO_EMPTY, POWERUP, ARMOR_BROKEN, UNDO_COMPLETED, SHIELD_COLLECTED, SHIELD_HIT, SHIELD_BROKEN)
+- server -> client: `SPAWNED` or `DIED` (sent when the dead body is removed, 2 seconds after the killing hit)
 
 For example: `SPAWN|LIGHT|SHOTGUN|PLATED`. The server sends WELCOME on connection,
 but does not create a body until a valid spawn request. Angles are in radians.
@@ -122,9 +126,9 @@ are no tests. To check a change, compile, start the server
 
 ## Added design patterns
 
-Each pattern has its own package (`singleton`, `factory`, `abstractfactory`, `strategy`, `observer`, `builder`, `prototype`, `decorator`, `command`, `adapter`, `facade`, `bridge`, `templatemethod`, `iterator`, `visitor`); everything else is in `game`. See [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) for the requirement mapping, concrete
-factory families, builders, Bridge/Decorator/Adapter/Command/Facade/Prototype/Template Method/Iterator/Visitor
-details, the Observer sequence diagram, and captured example output.
+Each pattern has its own package (`singleton`, `factory`, `abstractfactory`, `strategy`, `observer`, `builder`, `prototype`, `decorator`, `command`, `adapter`, `facade`, `bridge`, `templatemethod`, `iterator`, `visitor`, `chain`, `memento`, `state`); everything else is in `game`. See [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) for the requirement mapping, concrete
+factory families, builders, Bridge/Decorator/Adapter/Command/Facade/Prototype/Template Method/Iterator/Visitor/Chain of Responsibility/Memento/State
+details, the State diagram, the Observer sequence diagram, and captured example output.
 
 `Player` is the Observer subject: register a `PlayerObserver` with `addObserver`
 and unsubscribe with `removeObserver`. Damage, death, loot pickup, and consuming
@@ -144,6 +148,10 @@ The bullet weapons (`Pistol`, `AssaultRifle`, `Shotgun`) share one firing algori
 `templatemethod.BulletWeapon.fire`, and only supply the shot directions, delay and bullet count. The server walks
 players, bullets, loot and wall tiles with the iterators in `iterator`, and the `visitor` package holds the operations
 run over every game object: encoding the STATE message, the match summary logged every 30 seconds, and bot target selection.
+
+A pickup goes through the Chain of Responsibility in `chain` (one handler per loot type, built by `LootChain`). Command undo
+saves and restores player state through Mementos (`memento.PlayerMemento`, with the saved values in private classes inside
+`Player`). The player's spawn protection, wounded and dead phases are the State pattern in `state`.
 
 Each weapon owns a bullet Prototype. `Bullet.copy` preserves its speed and damage,
 assigns the shot's unique ID, owner, position, and direction, and starts it alive.

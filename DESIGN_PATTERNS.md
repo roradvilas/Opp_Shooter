@@ -22,6 +22,9 @@ classes described.
 | m. Template Method, 2+ concrete classes (`final` or `sealed`) | `templatemethod` | abstract `BulletWeapon` with the `final` template method `fire()`; 3 `final` concrete classes `strategy.Pistol`, `strategy.AssaultRifle`, `strategy.Shotgun`. |
 | n. Iterator, 3+ classes over different data structures | `iterator` | `GameIterator` (`hasNext`, `next`, `reset`); `PlayerMapIterator` (hash map), `ListIndexIterator` (array list), `WallGridIterator` (2D array). |
 | o. Visitor, 3+ visitors | `visitor` | elements `Player`, `Bullet`, `Loot` (`GameObject.accept`); visitors `StateEncoderVisitor`, `MatchStatisticsVisitor`, `NearestTargetVisitor`. |
+| p. Chain of Responsibility, chain of 4+ elements | `chain` | abstract `LootHandler` with a `successorsList` and the `final` forwarding method `handleRequest()`; 5 handlers `AmmoLootHandler` → `HealthLootHandler` → `RapidFireLootHandler` → `DamageBoostLootHandler` → `ShieldLootHandler`, built by `LootChain`; client `Player.collectLoot`. |
+| q. Memento, secure restore | `memento` | narrow interface `PlayerMemento` (no methods); private wide interface `WideMemento` and private memento records nested in originator `Player`; `restore()` accepts only the player's own mementos; caretakers are the commands and `CommandInvoker`; client `GameFacade`. |
+| r. State, 4+ states, state diagram | `state` | `PlayerState`; `SpawnProtectedState`, `NormalState`, `WoundedState`, `DeadState`; context `Player`; diagram and comparison with Strategy below. |
 
 `Player`, `PlayerType` and the three player classes are in `bridge` because they are the Bridge
 abstraction. `Bullet` is in `prototype`. State they expose (`Player.health`, `Bullet.damage`, ...)
@@ -244,9 +247,12 @@ adapter `LaserGunAdapter`. `LaserFactory` returns
 
 | Command | `execute` | `undo` |
 | --- | --- | --- |
-| `MoveCommand` | saves x, y; `player.move(...)` | restores x, y |
-| `ShootCommand` | saves ammo, lastShot; fires into `out` | restores both; fired bullets get `alive = false` |
-| `SwitchMovementCommand` | saves previous type + strategy; `setMovement` | re-equips the saved pair |
+| `MoveCommand` | keeps `player.savePosition()`; `player.move(...)` | `player.restore(...)` |
+| `ShootCommand` | keeps `player.saveShotState()` (ammo, lastShot); fires into `out` | `player.restore(...)`; fired bullets get `alive = false` |
+| `SwitchMovementCommand` | keeps `player.saveMovement()` (type + strategy); `setMovement` | `player.restore(...)` |
+
+The saved state is held as Memento objects (see Memento below), so the commands never read or write the saved
+values themselves.
 
 `CommandInvoker` keeps a `Deque<Command>` capped at 100: `run` executes and pushes, `undo`
 pops and undoes; `undo(count)` repeats that for up to `count` commands, newest first, and returns what
@@ -465,7 +471,8 @@ object accept the visitor.
 | `MatchStatisticsVisitor` | counts players, alive, HP, ammo | counts live bullets and their damage | counts pickups by type | `GameFacade.statistics()`; `tick` logs `summary()` every 30 s |
 | `NearestTargetVisitor` | keeps the closest living player that is not the seeker or excluded | ignored | ignored | `BotController`: each bot's target (bots excluded) |
 
-`Protocol.state` produces exactly the same text as before (checked against the old implementation). A check run gave:
+`Protocol.state` produced exactly the same text as before (checked against the old implementation). Since the State
+pattern was added, every player row also ends with `,shield,state` (e.g. `,0,NORMAL`). A check run at the time gave:
 
 ```text
 STATE|2|1,100,201,100,60,0,NORMAL,100,1.25,ASSAULT_RIFLE,KEVLAR,80,80;2,300,50,90,60,0,HEAVY,120,0.0,ASSAULT_RIFLE,NONE,0,0|7,120,207;8,294,69;9,292,68;10,288,66|60,60,AMMO;140,60,HEALTH;220,60,AMMO
@@ -475,6 +482,335 @@ NearestTargetVisitor: bot -1 targets player 7 at 50.0 px
 
 In a 24-second simulated training match through `GameFacade` and `BotController`, the closest bot went from 657 px
 to 58 px from the human (it stops at 60 px), with its target chosen by `NearestTargetVisitor`.
+
+## Chain of Responsibility
+
+Intent: the sender of a request is not coupled to its receiver; the request goes along a chain of handlers until
+one of them takes it. Here the request is a loot pickup, and `Player.collectLoot(type)` (the client) used to be an
+if-else over the loot type. Now it hands the pickup to a chain and does not know which handler takes it, like the
+single coin slot of a vending machine that accepts every kind of coin.
+
+```text
+Player.collectLoot(type) ──► Ammo ──► Health ──► RapidFire ──► DamageBoost ──► Shield ──► (end: unhandled)
+```
+
+| Handler | Handles | Refuses (loot stays on the ground) |
+| --- | --- | --- |
+| `AmmoLootHandler` | `AMMO`: +5 ammo | never |
+| `HealthLootHandler` | `HEALTH`: up to +25 HP | at full health |
+| `RapidFireLootHandler` | `RAPID_FIRE`: wraps the weapon in `RapidFireDecorator` | the weapon already has one |
+| `DamageBoostLootHandler` | `DAMAGE_BOOST`: wraps the weapon in `DamageBoostDecorator` | the weapon already has one |
+| `ShieldLootHandler` | `SHIELD` (new): 40 shield points that absorb damage before armor and health | a shield is still up |
+
+| Role | Class |
+| --- | --- |
+| Handler | abstract class `chain.LootHandler`: `-successorsList`, `+addSuccessor(h)`, `+handleRequest(player, type): boolean` (final, does the forwarding) |
+| ConcreteHandler | `AmmoLootHandler`, `HealthLootHandler`, `RapidFireLootHandler`, `DamageBoostLootHandler`, `ShieldLootHandler` (all `final`); each implements `handles(type)` and `apply(player)` |
+| RequestSender | `bridge.Player`: `collectLoot(type)` calls `LOOT_CHAIN.handleRequest(this, type)` on the first handler |
+
+```mermaid
+classDiagram
+    direction LR
+    class Player {
+        <<RequestSender>>
+        -LootHandler LOOT_CHAIN$
+        +collectLoot(LootType type) boolean
+    }
+    class LootHandler {
+        <<abstract>>
+        -List~LootHandler~ successorsList
+        +addSuccessor(LootHandler h) void
+        +handleRequest(Player p, LootType type) boolean
+        #handles(LootType type)* boolean
+        #apply(Player p)* boolean
+    }
+    class AmmoLootHandler
+    class HealthLootHandler
+    class RapidFireLootHandler
+    class DamageBoostLootHandler
+    class ShieldLootHandler
+    class LootChain {
+        +standard()$ LootHandler
+    }
+    Player --> LootHandler
+    LootHandler o--> "*" LootHandler : -successorsList
+    LootHandler <|-- AmmoLootHandler
+    LootHandler <|-- HealthLootHandler
+    LootHandler <|-- RapidFireLootHandler
+    LootHandler <|-- DamageBoostLootHandler
+    LootHandler <|-- ShieldLootHandler
+    LootChain ..> LootHandler : links
+```
+
+- Each handler decides: if the type is its own, it handles it (picks the loot up or refuses it) and returns the
+  answer; otherwise `handleRequest` offers the request to its successors in order and stops at the first that
+  takes it. Exactly one handler is responsible for each type.
+- List and tree: every handler has a list of successors, so handlers could form a tree. `LootChain.standard()`
+  gives each handler one successor, which makes the chain a line: the list case of the same structure.
+- Broken chain: the forwarding is written once, in the `final` method `LootHandler.handleRequest()` (a Template
+  Method), instead of each concrete handler overriding `handleRequest` and calling `super`. Concrete handlers only
+  implement `handles(type)` and `apply(player)`, so none can forget to forward and break the chain.
+- Default at the end: a request that reaches a handler with no successors without being handled is unhandled; it is
+  logged and `handleRequest` returns false, so the loot simply stays. A chain without a `ShieldLootHandler` shows it:
+  `No loot handler for SHIELD (end of chain at AmmoLootHandler), the pickup stays on the ground`.
+- Return value: false means the loot was not picked up, either because the responsible handler refused it or
+  because no handler took it; for the sender both mean the loot stays on the ground.
+- Configuration in one place: `LootChain.standard()` builds the chain; `Player` keeps one shared instance (the
+  handlers hold no data).
+- Open/Closed: the `SHIELD` loot type was added as one new handler class and one `addSuccessor` line in
+  `LootChain`; no other handler and not `Player.collectLoot` changed.
+
+## Memento
+
+Intent: save and restore an object's state without breaking its encapsulation. Used for command undo, the use the
+pattern names itself ("Commands can use mementos to maintain state for undoable operations").
+
+| Role | Class |
+| --- | --- |
+| Narrow memento | `memento.PlayerMemento`: marker interface with no methods; the caretaker only sees this type, so it can keep a memento and pass it back but not read or change it |
+| Wide memento | `Player.WideMemento extends PlayerMemento`: private interface nested in `Player`; only the originator uses it |
+| Memento | `PositionMemento` (x, y), `ShotMemento` (ammo, lastShot), `MovementMemento` (type, strategy): private records nested in `Player`, implementing `WideMemento`; getters only, `final` fields, no setters |
+| Originator | `bridge.Player`: `savePosition()`, `saveShotState()`, `saveMovement()` create mementos; `restore(PlayerMemento)` casts to `WideMemento` and reads the values back |
+| Caretaker | the commands (`MoveCommand`, `ShootCommand`, `SwitchMovementCommand`) each keep the narrow memento saved before they ran (`-before`) and hand it back on undo; `CommandInvoker` keeps the list (`history`, max 100) and decides how far to roll back |
+| Client | `facade.GameFacade`: holds the originators (`players`) and the caretakers (`invokers`), runs the commands, and calls `undo(20)` when a packet is invalid |
+
+```mermaid
+classDiagram
+    direction LR
+    class PlayerMemento {
+        <<interface>>
+    }
+    class WideMemento {
+        <<private interface>>
+        +owner() Player
+    }
+    class PositionMemento {
+        <<private record>>
+        -Player owner
+        -double x
+        -double y
+        +x() double
+        +y() double
+    }
+    class ShotMemento {
+        <<private record>>
+        -Player owner
+        -int ammo
+        -long lastShot
+        +ammo() int
+        +lastShot() long
+    }
+    class MovementMemento {
+        <<private record>>
+        -Player owner
+        -MovementType type
+        -MovementStrategy strategy
+        +type() MovementType
+        +strategy() MovementStrategy
+    }
+    class Player {
+        <<Originator>>
+        +double x
+        +double y
+        +int ammo
+        +long lastShot
+        -MovementType movementType
+        -MovementStrategy movement
+        +savePosition() PlayerMemento
+        +saveShotState() PlayerMemento
+        +saveMovement() PlayerMemento
+        +restore(PlayerMemento m) void
+    }
+    class Command {
+        <<interface>>
+        +execute() String
+        +undo() String
+    }
+    class MoveCommand {
+        -PlayerMemento before
+    }
+    class ShootCommand {
+        -PlayerMemento before
+    }
+    class SwitchMovementCommand {
+        -PlayerMemento before
+    }
+    class CommandInvoker {
+        <<Caretaker>>
+        -Deque~Command~ history
+        +run(Command c) String
+        +undo() String
+        +undo(int count) List~String~
+    }
+    class GameFacade {
+        <<Client>>
+        -Map~Integer, Player~ players
+        -Map~Integer, CommandInvoker~ invokers
+    }
+
+    WideMemento --|> PlayerMemento
+    PositionMemento ..|> WideMemento
+    ShotMemento ..|> WideMemento
+    MovementMemento ..|> WideMemento
+    Player ..> WideMemento : Wide
+    Command <|.. MoveCommand
+    Command <|.. ShootCommand
+    Command <|.. SwitchMovementCommand
+    MoveCommand o--> PlayerMemento : Narrow
+    ShootCommand o--> PlayerMemento : Narrow
+    SwitchMovementCommand o--> PlayerMemento : Narrow
+    CommandInvoker o--> "0..100" Command : -history
+    GameFacade --> "*" Player : -players
+    GameFacade --> "*" CommandInvoker : -invokers
+```
+
+`WideMemento` and the memento records are nested inside `Player` (not drawn as nesting above). Compared with the textbook
+version, where `IWideMemento` is public and the caretaker is only asked not to cast to it, here the compiler enforces it:
+code outside `Player` that tries gets `error: WideMemento has private access in Player`.
+
+Secure restore:
+- `WideMemento` and the memento records are `private` inside `Player`, so no other class can read the saved values
+  (Java enforces it, unlike dynamic languages), and records have no setters, so nobody can change them.
+- `restore()` accepts only a memento created by the same player; another player's memento is rejected:
+  `Player 3 can only restore its own mementos`.
+- Mementos are narrow on purpose: each saves only what its command changes. Undo therefore does not wipe out
+  damage taken or loot picked up in between, which a full snapshot of the player would.
+
+Memory and lifecycle: a memento holds the owner and 2 values; the history is capped at 100 commands per player, and when a player
+is removed `GameFacade.remove` drops its `CommandInvoker`, and with it the mementos.
+
+Why not Prototype (clone the player) instead: a clone is a full snapshot, so undo would also reset health and
+pickups, and `Player` has links that are hard to copy (observers, decorated weapons).
+
+A check run (move, shoot, switch to sprint, then take 20 damage and pick up a shield, then undo 3):
+
+```text
+Player 3 moved (100.0, 100.0) -> (103.2, 100.0)
+Player 3 fired 1 bullet(s), ammo 60 -> 59
+Player 3 movement WALK -> SPRINT
+Player 3 movement restored to WALK
+Player 3 shot undone, 1 bullet(s) removed, ammo 60
+Player 3 move undone (103.2, 100.0) -> (100.0, 100.0)
+health 80, shield 40 afterwards: the damage and the pickup were not undone
+```
+
+## State
+
+Intent: the player's behaviour changes with its internal state, so it "appears to change its class". `Player` is the
+context; it holds a `PlayerState` and delegates to it instead of checking `health > 0` in several places.
+
+| Role | Class |
+| --- | --- |
+| Context | `bridge.Player`: `-state: PlayerState`, `setState()`, `timeInState()`; its requests delegate to the state (`canShoot(now)` → `state.canShoot()`, `damage()` → `state.canTakeDamage()`, `move()` → `state.speedMultiplier()`, `update(now)` → `state.onTick(this, now)`) |
+| State | interface `state.PlayerState` |
+| ConcreteState | `SpawnProtectedState`, `NormalState`, `WoundedState`, `DeadState`: one shared `INSTANCE` each |
+| Client | `facade.GameFacade`: calls `update(now)` every tick and uses the player; it never picks a state |
+
+```mermaid
+classDiagram
+    direction LR
+    class Player {
+        <<Context>>
+        -PlayerState state
+        -long stateSince
+        +getState() PlayerState
+        +setState(PlayerState next) void
+        +timeInState(long now) long
+        +update(long now) void
+        +canShoot(long now) boolean
+        +damage(int amount) void
+        +move(...) void
+        +collectLoot(LootType type) boolean
+    }
+    class PlayerState {
+        <<interface>>
+        +type() PlayerStateType
+        +acceptsInput() boolean
+        +canShoot() boolean
+        +canTakeDamage() boolean
+        +blocksBullets() boolean
+        +speedMultiplier() double
+        +onTick(Player p, long now) void
+        +onHealthChanged(Player p) void
+    }
+    class SpawnProtectedState {
+        +INSTANCE$
+    }
+    class NormalState {
+        +INSTANCE$
+    }
+    class WoundedState {
+        +INSTANCE$
+    }
+    class DeadState {
+        +INSTANCE$
+    }
+    Player o--> PlayerState : -state
+    PlayerState <|.. SpawnProtectedState
+    PlayerState <|.. NormalState
+    PlayerState <|.. WoundedState
+    PlayerState <|.. DeadState
+    SpawnProtectedState ..> NormalState : next
+    NormalState ..> WoundedState : next
+    NormalState ..> DeadState : next
+    WoundedState ..> NormalState : next
+    WoundedState ..> DeadState : next
+    PlayerState ..> Player : setState()
+```
+
+The dashed "next" arrows are what Strategy does not have: the concrete states know their successors and switch the
+context themselves through `player.setState(...)`. Compared with the textbook diagram (one `Handle()`, called by
+`Request()`), `PlayerState` has one method per state-dependent request, and the methods that make transitions take the
+context as a parameter instead of storing it, so the state objects can be shared.
+
+| State | Input | Shoot | Take damage | Blocks bullets | Speed | Leaves when |
+| --- | --- | --- | --- | --- | --- | --- |
+| `SpawnProtectedState` | yes | no | no | yes (they stop, no harm) | 100% | 3 s have passed → Normal |
+| `NormalState` | yes | yes | yes | yes | 100% | HP below 30% → Wounded; HP 0 → Dead |
+| `WoundedState` | yes | yes | yes | yes | 75% | HP back to 30%+ (health pickup) → Normal; HP 0 → Dead |
+| `DeadState` | no | no | no | no (they fly through) | 0 | final: the body stays 2 s, then the server removes it |
+
+```mermaid
+stateDiagram-v2
+    [*] --> SpawnProtected : spawn
+    SpawnProtected --> Normal : 3 s passed
+    Normal --> Wounded : HP < 30%
+    Wounded --> Normal : health pickup, HP >= 30%
+    Normal --> Dead : HP = 0
+    Wounded --> Dead : HP = 0
+    Dead --> [*] : body removed after 2 s (respawn creates a new player)
+```
+
+- Interface kept small: only operations that differ by state (`acceptsInput`, `canShoot`, `canTakeDamage`,
+  `blocksBullets`, `speedMultiplier`) plus the two transition hooks `onTick(player, now)` and `onHealthChanged(player)`.
+- Who changes the state: the concrete states. For example `NormalState.onHealthChanged` sets `WoundedState`. The
+  states therefore know their successors; that is the price for keeping the transition rules out of `Player`.
+- Operations not allowed in a state: no exceptions (that would break Liskov substitution); the state answers
+  `canShoot() == false` and the action is simply not performed. Every transition is logged
+  (`Player 10 state NORMAL -> WOUNDED`).
+- Shared state objects: the states keep no data. The player is passed in as a parameter, and the context keeps the
+  time the state was entered (`Player.timeInState`), so each state is a single shared instance (`INSTANCE`),
+  i.e. Singleton, with the timing as extrinsic data in the Flyweight sense.
+- Clients see it: the STATE message carries each player's state; the client draws spawn protection as a blinking
+  white ring, Wounded as a blinking red ring, a dead body grey with a cross, and shows the state in the HUD.
+
+State vs Strategy: both delegate to a composed object, but they solve different problems. State is *what* the player
+is right now (protected, wounded, dead): the states know each other and switch themselves when something happens inside
+the player. Strategy (`MovementStrategy`) is *how* the player does one task (moving): the client picks it from outside
+(`SwitchMovementCommand`), and the strategies know nothing about each other.
+
+A check run through `GameFacade` (ticks at the given times):
+
+```text
+t=0      spawn                -> SPAWN_PROTECTED; 50 damage ignored; canShoot false
+t=2.999s                      still SPAWN_PROTECTED
+t=3s     Player 10 state SPAWN_PROTECTED -> NORMAL
+         71 damage (29 HP)    Player 10 state NORMAL -> WOUNDED   (moves 2.40 instead of 3.20 per tick)
+         health pickup (54)   Player 10 state WOUNDED -> NORMAL
+         54 damage (0 HP)     Player 10 state NORMAL -> DEAD; input ignored; STATE message says DEAD
+t=5.099s                      body still in the world
+t=5.1s                        removed; the server sends DIED and the client shows the respawn screen
+```
 
 ## Class diagram
 
@@ -548,6 +884,27 @@ classDiagram
     Protocol --> StateEncoderVisitor
     GameFacade --> MatchStatisticsVisitor
     BotController --> NearestTargetVisitor
+    LootHandler o-- LootHandler : successorsList
+    LootHandler <|-- AmmoLootHandler
+    LootHandler <|-- HealthLootHandler
+    LootHandler <|-- RapidFireLootHandler
+    LootHandler <|-- DamageBoostLootHandler
+    LootHandler <|-- ShieldLootHandler
+    LootChain --> LootHandler : builds
+    Player --> LootHandler : collectLoot
+    PlayerMemento <|-- WideMemento
+    WideMemento <|.. PositionMemento
+    WideMemento <|.. ShotMemento
+    WideMemento <|.. MovementMemento
+    Player ..> WideMemento : creates / restores
+    MoveCommand o-- PlayerMemento
+    ShootCommand o-- PlayerMemento
+    SwitchMovementCommand o-- PlayerMemento
+    Player o-- PlayerState : state
+    PlayerState <|.. SpawnProtectedState
+    PlayerState <|.. NormalState
+    PlayerState <|.. WoundedState
+    PlayerState <|.. DeadState
 ```
 
 ## Running it
