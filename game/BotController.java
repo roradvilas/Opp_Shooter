@@ -6,6 +6,8 @@ import bridge.PlayerType;
 import facade.GameFacade;
 import facade.PlayerInput;
 import iterator.GameIterator;
+import mediator.BotColleague;
+import mediator.MatchMediator;
 import strategy.MovementType;
 import strategy.WeaponType;
 import visitor.NearestTargetVisitor;
@@ -21,8 +23,9 @@ import java.util.Map;
 /**
  * Server-side bots. They play through the same {@link GameFacade} calls a network client uses
  * (spawn, applyInput) and always walk toward the closest human player, routing around walls.
+ * Mediator colleague: reports to the {@link MatchMediator} when a bot catches a player, and is told by it to stop or follow.
  */
-public final class BotController {
+public final class BotController implements BotColleague {
     /** Bots stop this close to their target instead of jittering on top of it. */
     private static final double STOP_DISTANCE = 60;
     /**
@@ -33,13 +36,18 @@ public final class BotController {
     private static final int[][] STEPS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     private final GameFacade game;
+    private final MatchMediator mediator;
     private final List<Integer> botIds = new ArrayList<>();
     /** The map is rebuilt from the shared seed, exactly like a client does, to find routes. */
     private final boolean[][] open;
     private final int cols, rows;
+    /** Bot id to the id of the player it has caught, so each catch is reported once. */
+    private final Map<Integer, Integer> caught = new HashMap<>();
+    private boolean following = true;
 
-    public BotController(GameFacade game, int count) {
+    public BotController(GameFacade game, int count, MatchMediator mediator) {
         this.game = game;
+        this.mediator = mediator;
         for (int i = 1; i <= count; i++) botIds.add(-i);
 
         World world = new WorldGenerator().seed(game.worldSeed()).generate();
@@ -54,6 +62,8 @@ public final class BotController {
         }
     }
 
+    @Override public void setFollowing(boolean following) { this.following = following; }
+
     /** Respawns missing bots, then gives every bot one tick of input chasing its closest human. */
     public void update(long now) {
         PlayerType[] types = PlayerType.values();
@@ -62,15 +72,33 @@ public final class BotController {
             if (!game.hasPlayer(id)) game.spawn(id, types[i % types.length], WeaponType.ASSAULT_RIFLE, ArmorType.PLATED);
         }
 
+        if (!following) return;
+
         List<Player> all = game.players();
         Map<Integer, int[][]> routes = new HashMap<>();
         for (int id : botIds) {
             Player bot = find(all, id);
             Player target = closestHuman(bot);
-            if (bot == null || target == null) continue;
+            if (bot == null || target == null) {
+                caught.remove(id);
+                continue;
+            }
+            reportCatch(bot, target);
             int[][] route = routes.computeIfAbsent(tileY(target) * cols + tileX(target),
                     k -> distancesFrom(tileX(target), tileY(target)));
             game.applyInput(id, chase(bot, target, route), now);
+        }
+    }
+
+    /** The player must get twice as far away before the same bot can catch it again. */
+    private void reportCatch(Player bot, Player target) {
+        double distance = Math.hypot(target.x - bot.x, target.y - bot.y);
+        Integer previous = caught.get(bot.id);
+        if (distance <= STOP_DISTANCE && (previous == null || previous != target.id)) {
+            caught.put(bot.id, target.id);
+            mediator.botReached(bot.id, target.id);
+        } else if (distance > 2 * STOP_DISTANCE) {
+            caught.remove(bot.id);
         }
     }
 

@@ -19,6 +19,17 @@ java -cp out game.ServerMain --training       # training mode: players cannot di
 java -cp out game.ServerMain --training 9000  # the flag and the port can be combined
 ```
 
+Type commands in the server terminal while it runs:
+```text
+list                          show the players and their ids (bots have negative ids)
+give <target> ammo <number>   add ammo
+heal <target> <number>        add health, up to the maximum
+bots stop | bots follow       stop the bots, or let them follow the players again (training mode)
+say <text>                    show a text to all players; it uses the rest of the line
+stop                          disconnect all clients and stop the server
+```
+A target is `all`, `humans`, `bots` or a player id. Type one command on each line, for example `give all ammo 50`.
+
 Then, in two or more terminals:
 ```bash
 java -cp out game.Main
@@ -104,6 +115,7 @@ Protocol:
 - server -> client: `STATE|highestSpawnedPlayerId|id,x,y,hp,ammo,loot,type,maxHealth,angle,weapon,armor,armorDurability,armorMax;...|bulletId,x,y;...|lootX,lootY,lootType;...`
 - server -> client: `WELCOME|playerId|mapSeed`
 - server -> client: `EVENT|type|amount` (DAMAGED, DIED, LOOT_COLLECTED, HEALTH_COLLECTED, AMMO_EMPTY, POWERUP, ARMOR_BROKEN, UNDO_COMPLETED)
+- server -> client: `MESSAGE|text` (a text for the HUD: players who join, die or leave, a bot that found you, console messages)
 - server -> client: `SPAWNED` or `DIED`
 
 For example: `SPAWN|LIGHT|SHOTGUN|PLATED`. The server sends WELCOME on connection,
@@ -115,15 +127,15 @@ or lag compensation.
 
 ## Checks
 
-The only demo class is `prototype.PrototypeDemo` (shallow versus deep copy, see DESIGN_PATTERNS.md); there
-are no tests. To check a change, compile, start the server
+The demo classes are `prototype.PrototypeDemo` (shallow versus deep copy) and `flyweight.FlyweightDemo`
+(memory and speed measurements), see DESIGN_PATTERNS.md; there are no tests. To check a change, compile, start the server
 (`--training` is handy: nobody dies and the bots move on their own) and connect one or more clients with
 `game.Main`.
 
 ## Added design patterns
 
-Each pattern has its own package (`singleton`, `factory`, `abstractfactory`, `strategy`, `observer`, `builder`, `prototype`, `decorator`, `command`, `adapter`, `facade`, `bridge`, `templatemethod`, `iterator`, `visitor`); everything else is in `game`. See [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) for the requirement mapping, concrete
-factory families, builders, Bridge/Decorator/Adapter/Command/Facade/Prototype/Template Method/Iterator/Visitor
+Each pattern has its own package (`singleton`, `factory`, `abstractfactory`, `strategy`, `observer`, `builder`, `prototype`, `decorator`, `command`, `adapter`, `facade`, `bridge`, `templatemethod`, `iterator`, `visitor`, `flyweight`, `interpreter`, `mediator`); everything else is in `game`. See [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) for the requirement mapping, concrete
+factory families, builders, Bridge/Decorator/Adapter/Command/Facade/Prototype/Template Method/Iterator/Visitor/Flyweight/Interpreter/Mediator
 details, the Observer sequence diagram, and captured example output.
 
 `Player` is the Observer subject: register a `PlayerObserver` with `addObserver`

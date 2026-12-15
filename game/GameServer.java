@@ -5,6 +5,11 @@ import bridge.Player;
 import facade.GameFacade;
 import facade.PlayerInput;
 import facade.Protocol;
+import interpreter.Context;
+import interpreter.Expression;
+import mediator.ClientColleague;
+import mediator.MatchMediator;
+import mediator.ServerMatchMediator;
 import observer.PlayerEvent;
 import observer.PlayerObserver;
 import singleton.Logger;
@@ -21,6 +26,7 @@ public class GameServer {
     private final int port;
     private final GameFacade game;
     private final BotController bots;
+    private final MatchMediator mediator;
     private final Map<Integer, Client> clients = new ConcurrentHashMap<>();
     private int nextPlayerId = 1;
 
@@ -29,14 +35,15 @@ public class GameServer {
     }
 
     public GameServer(int port, GameFacade game) {
-        this(port, game, null);
+        this(port, game, null, new ServerMatchMediator());
     }
 
     /** {@code bots} may be null for a server without bots. */
-    public GameServer(int port, GameFacade game, BotController bots) {
+    public GameServer(int port, GameFacade game, BotController bots, MatchMediator mediator) {
         this.port = port;
         this.game = Objects.requireNonNull(game);
         this.bots = bots;
+        this.mediator = Objects.requireNonNull(mediator);
     }
 
     public void start() throws IOException {
@@ -51,17 +58,27 @@ public class GameServer {
 
                     int id = nextPlayerId++;
                     Client client = new Client(id, ws);
-                    clients.put(id, client);
-                    client.send(Protocol.welcome(id, game.worldSeed()));
+                    synchronized (this) {
+                        clients.put(id, client);
+                        client.send(Protocol.welcome(id, game.worldSeed()));
+                        mediator.clientConnected(client);
+                    }
                     new Thread(client, "player-" + id).start();
-
-                    Logger.getInstance().log("Player " + id + " connected.");
                 } catch (Exception e) {
                     try { socket.close(); } catch (IOException ignored) {}
                     e.printStackTrace();
                 }
             }
         }
+    }
+
+    /** Runs a console command between two ticks: the lock keeps it apart from the game loop and client messages. */
+    public synchronized String run(Expression<String> command, Context context) { return command.interpret(context); }
+
+    /** Closes every client connection and ends the server process. */
+    public synchronized void stop() {
+        for (Client c : clients.values()) try { c.ws.close(); } catch (IOException ignored) {}
+        System.exit(0);
     }
 
     private void gameLoop() {
@@ -90,7 +107,10 @@ public class GameServer {
             Client victim = clients.get(id);
             if (victim != null) {
                 victim.input = PlayerInput.idle(victim.input.mouseX(), victim.input.mouseY());
-                try { victim.send(Protocol.DIED); }
+                try {
+                    victim.send(Protocol.DIED);
+                    mediator.playerDied(victim);
+                }
                 catch (IOException e) { disconnect(id); }
             }
         }
@@ -107,8 +127,9 @@ public class GameServer {
     private synchronized void disconnect(int id) {
         Client c = clients.remove(id);
         game.remove(id);
-        if (c != null) try { c.ws.close(); } catch (Exception ignored) {}
-        Logger.getInstance().log("Player " + id + " disconnected.");
+        if (c == null) return;
+        try { c.ws.close(); } catch (Exception ignored) {}
+        mediator.clientLeft(c);
     }
 
     private synchronized void handleMessage(Client client, String msg) throws IOException {
@@ -120,13 +141,14 @@ public class GameServer {
             player.addObserver(client);
             client.input = PlayerInput.idle(player.x + 100, player.y);
             client.send(Protocol.SPAWNED);
+            mediator.playerSpawned(client);
         } else if (game.hasPlayer(client.id)) {
             PlayerInput input = Protocol.parseInput(msg);
             if (input != null) client.input = input;
         }
     }
 
-    private class Client implements Runnable, PlayerObserver {
+    private class Client implements Runnable, PlayerObserver, ClientColleague {
         final int id;
         final WebSocketServer ws;
         volatile PlayerInput input = PlayerInput.idle(0, 0);
@@ -137,6 +159,15 @@ public class GameServer {
 
         void send(String text) throws IOException { ws.sendText(text); }
 
+        @Override public int id() { return id; }
+
+        /** Mediator: a text the mediator chose to send to this player. */
+        @Override public void receiveMessage(String text) {
+            try { send(Protocol.message(text)); }
+            catch (IOException e) { disconnect(id); }
+        }
+
+        /** Observer: an event of this client's own player. */
         @Override public void onPlayerEvent(PlayerEvent event) {
             try { send(Protocol.event(event)); }
             catch (IOException e) { disconnect(id); }

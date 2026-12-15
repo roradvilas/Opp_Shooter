@@ -1,8 +1,8 @@
 # Game design patterns
 
 Every pattern lives in its own Java package. Non-pattern code (map, loot, Swing client, WebSocket
-code, `GameServer`, `BotController`) is in package `game`. The repository has one demo class,
-`prototype.PrototypeDemo`; the other outputs quoted below were captured from throwaway demo runs of the
+code, `GameServer`, `BotController`) is in package `game`. The repository has two demo classes,
+`prototype.PrototypeDemo` and `flyweight.FlyweightDemo`; the other outputs quoted below were captured from throwaway demo runs of the
 classes described.
 
 | Requirement | Package | Implementation and evidence |
@@ -19,6 +19,12 @@ classes described.
 | j. Command with `undo()` | `command` | `MoveCommand`, `ShootCommand`, `SwitchMovementCommand`; `CommandInvoker`. |
 | k. Facade, 2+ clients, 3+ subsystems | `facade` | `GameFacade` (server side) with clients `game.GameServer` and `game.BotController`; `ClientFacade` (client side) hides the connection; details below. |
 | l. Bridge, 2+ abstractions, 2+ implementations | `bridge` | `Player` → `HeavyPlayer`/`NormalPlayer`/`LightPlayer`; `Armor` → `NoArmor`/`KevlarArmor`/`PlatedArmor`. |
+| m. Template Method, 2+ concrete classes (`final` or `sealed`) | `templatemethod` | abstract `BulletWeapon` with the `final` template method `fire()`; 3 `final` concrete classes `strategy.Pistol`, `strategy.AssaultRifle`, `strategy.Shotgun`. |
+| n. Iterator, 3+ classes over different data structures | `iterator` | `GameIterator` (`hasNext`, `next`, `reset`); `PlayerMapIterator` (hash map), `ListIndexIterator` (array list), `WallGridIterator` (2D array). |
+| o. Visitor, 3+ visitors | `visitor` | elements `Player`, `Bullet`, `Loot` (`GameObject.accept`); visitors `StateEncoderVisitor`, `MatchStatisticsVisitor`, `NearestTargetVisitor`. |
+| p. Flyweight, speed and memory measurements | `flyweight` | `Tile`, `TileType`, `TileFactory`: the 2400 map tiles share 2 objects; `FlyweightDemo` measures memory and speed. |
+| q. Interpreter, console commands | `interpreter` | `Expression` with 2 nonterminal and 6 terminal expressions; `CommandParser`, `Context`; client `game.ServerConsole`. |
+| r. Mediator, 3+ different classes, vs Observer | `mediator` | `MatchMediator`, `ServerMatchMediator`; colleagues `GameServer.Client`, `BotController`, `ServerConsole`; comparison with Observer below. |
 
 `Player`, `PlayerType` and the three player classes are in `bridge` because they are the Bridge
 abstraction. `Bullet` is in `prototype`. State they expose (`Player.health`, `Bullet.damage`, ...)
@@ -52,7 +58,7 @@ reference field whose copying differs between modes.
 
 ### Demo: comparing shallow and deep copies
 
-`prototype.PrototypeDemo` (the only demo class in the repository) copies one `Bullet` with `shallowCopy()`,
+`prototype.PrototypeDemo` copies one `Bullet` with `shallowCopy()`,
 `deepCopy()` and `copy()`, prints the "address" of every bullet and of its nested `BulletModifiers`, then
 changes the shallow copy's `BulletModifiers` and prints again:
 
@@ -288,13 +294,16 @@ per-player `CommandInvoker`s, bullets, loot and `Logger`:
 | `stateMessage()` | the `STATE\|...` protocol line (encoded by `Protocol.state`) |
 | `remove(id)` | drops a player on death or disconnect |
 | `players()`, `hasPlayer(id)`, `worldSeed()` | read-only queries |
+| `visit(GameObjectVisitor)` | lets a visitor visit every player, bullet and pickup (walked with the `iterator` classes) |
+| `statistics()` | the match summary from a `MatchStatisticsVisitor`; `tick` also logs it every 30 s |
 
 **Clients (2):** `game.GameServer` (feeds it network input) and `game.BotController` (feeds it
 bot input). Both use the same methods.
 
 **Subsystems (4):** `game.World` (map, walls, loot), `abstractfactory.AbstractFactory` (builds players with
 `builder.PlayerBuilder`), `command.CommandInvoker` (one per player), and `singleton.Logger`; bullets are
-kept inside the facade.
+kept inside the facade. Internally it walks its collections with `iterator.PlayerMapIterator` and
+`iterator.ListIndexIterator` and runs `visitor` operations over them (see Iterator and Visitor).
 
 `GameServer` keeps only sockets and threads.
 
@@ -380,6 +389,244 @@ Damage events precede death events. The separate `DIED` protocol message control
 respawn screen. Loot, health pickup, and empty ammo also publish events. The observer list
 is a `CopyOnWriteArrayList`, and callbacks run synchronously on the publisher's thread.
 
+## Template Method
+
+`templatemethod.BulletWeapon` (abstract, implements `WeaponStrategy`) owns the firing algorithm that the bullet
+weapons used to repeat in every class. `fire()` is the template method and is `final`, so no weapon can change the
+order of the steps:
+
+```text
+fire(player, aim, ids)                 template method, final
+  1. shotAngles(aim)                   primitive operation, abstract: one direction per bullet
+  2. bullet(player, angle, ids)        common step: copy the weapon's bullet prototype for each direction
+  3. checkShot(shot)                   common step, private: the number of bullets must equal bulletCount()
+  4. afterShot(player, shot)           hook: empty by default, a weapon may override it
+```
+
+`shootingDelay()` and `bulletCount()` are the other primitive operations (declared by `WeaponStrategy`, left abstract
+in `BulletWeapon`). `bulletPrototype()` is `final` too: every bullet weapon owns one prototype with speed 9.
+
+The concrete classes are `final` and stay in `strategy`, because they are also the weapon strategies; only the
+abstract template is in `templatemethod`. (A `sealed` base would require them to be in the same package, so `final`
+is used.)
+
+| Concrete class (`final`) | `shotAngles(aim)` | `shootingDelay()` | `bulletCount()` |
+| --- | --- | --- | --- |
+| `Pistol` | `{aim}` | 325 ms | 1 |
+| `AssaultRifle` | `{aim}` | 130 ms | 1 |
+| `Shotgun` | `{aim - 3..15°, aim, aim + 3..15°}` | 650 ms | 3 |
+
+The decorators and `LaserGunAdapter` implement `WeaponStrategy` directly and are not affected. A check run gave:
+
+```text
+Pistol         Pistol        final=true delay=325 bullets=1 speed=9.0 damage=25 centreAngle=0.50
+Assault Rifle  AssaultRifle  final=true delay=130 bullets=1 speed=9.0 damage=25 centreAngle=0.50
+Shotgun        Shotgun       final=true delay=650 bullets=3 speed=9.0 damage=25 centreAngle=0.50
+DamageBoost(RapidFire(Pistol)): delay 162 ms, damage 35       (decorators still wrap the template weapons)
+```
+
+**Template Method vs Strategy.** Strategy swaps a whole algorithm by composition (the player holds a
+`WeaponStrategy` and can be given another one at runtime). Template Method fixes the skeleton of one algorithm in a
+base class and lets subclasses change single steps by inheritance. Here they work together: each weapon *is* a
+strategy, and the template inside the base class keeps their `fire` algorithm the same.
+
+## Iterator
+
+`iterator.GameIterator<T>` is the iterator interface: `hasNext()`, `next()` (throws `NoSuchElementException` past the
+end), `reset()`, plus a default `forEachRemaining`. The game stores its objects in three different structures, and
+each has its own concrete iterator, so the client code never sees how they are stored:
+
+| Concrete iterator | Data structure | Walk | Used in |
+| --- | --- | --- | --- |
+| `PlayerMapIterator` | `Map<Integer, Player>` (hash map) | sorted snapshot of the ids, ascending; players removed during the walk are skipped | `GameFacade.tick` (bullet hits), `GameFacade.visit` |
+| `ListIndexIterator<T>` | `List<T>` (array list) | by index, first to last | bullets in `GameFacade.tick`; bullets and loot in `GameFacade.visit` |
+| `WallGridIterator` | `Tile[][]` (2D array) | row by row, returns only wall tiles as `Point(column, row)` | `World.wallTiles()` → `BotController` builds its route grid |
+
+`World.wallTiles()` is the factory method of the aggregate (`World`); `GameFacade` creates the other two for its own
+collections. In `tick`, one `PlayerMapIterator` is created per tick and `reset()` before each bullet. A player
+killed by a bullet is removed from the map mid-walk, and the iterator simply skips it. A check run gave:
+
+```text
+WallGridIterator: 445 wall tiles (brute force 445), first java.awt.Point[x=0,y=0], after reset java.awt.Point[x=0,y=0]
+PlayerMapIterator order with id 3 removed mid-walk: [-1, 5, 12]
+ListIndexIterator: abca                      (a, b, c, then reset() and next() again)
+```
+
+## Visitor
+
+Elements: `visitor.GameObject { void accept(GameObjectVisitor v); }`, implemented by `bridge.Player`
+(`visitor.visitPlayer(this)`), `prototype.Bullet` (`visitBullet`) and `game.Loot` (`visitLoot`). The visitor interface
+`GameObjectVisitor` has one method per element class; `accept` picks the method (double dispatch), so a new
+operation over all game objects is a new visitor class and the element classes do not change.
+
+Object structure: `GameFacade.visit(visitor)` walks players, bullets and loot with the iterators above and lets each
+object accept the visitor.
+
+| Concrete visitor | Player | Bullet | Loot | Used by |
+| --- | --- | --- | --- | --- |
+| `StateEncoderVisitor` | appends `id,x,y,hp,...` to the player section | appends `id,x,y` | appends `x,y,type` | `Protocol.state` → every `STATE` message |
+| `MatchStatisticsVisitor` | counts players, alive, HP, ammo | counts live bullets and their damage | counts pickups by type | `GameFacade.statistics()`; `tick` logs `summary()` every 30 s |
+| `NearestTargetVisitor` | keeps the closest living player that is not the seeker or excluded | ignored | ignored | `BotController`: each bot's target (bots excluded) |
+
+`Protocol.state` produces exactly the same text as before (checked against the old implementation). A check run gave:
+
+```text
+STATE|2|1,100,201,100,60,0,NORMAL,100,1.25,ASSAULT_RIFLE,KEVLAR,80,80;2,300,50,90,60,0,HEAVY,120,0.0,ASSAULT_RIFLE,NONE,0,0|7,120,207;8,294,69;9,292,68;10,288,66|60,60,AMMO;140,60,HEALTH;220,60,AMMO
+Match: 2/2 players alive, HP 190/220, ammo 120; 4 bullet(s) in flight carrying 100 damage; loot on the ground: AMMO=2, HEALTH=1, RAPID_FIRE=0, DAMAGE_BOOST=0
+NearestTargetVisitor: bot -1 targets player 7 at 50.0 px
+```
+
+In a 24-second simulated training match through `GameFacade` and `BotController`, the closest bot went from 657 px
+to 58 px from the human (it stops at 60 px), with its target chosen by `NearestTargetVisitor`.
+
+## Flyweight
+
+The map has 2400 tiles, but only two kinds: floor and wall. All tiles of one kind share one object.
+
+| Role | Class | Function |
+| --- | --- | --- |
+| Flyweight | `Tile` | interface: `isSolid()`, `draw(g, x, y, size)` |
+| Concrete flyweight | `TileType` | immutable; holds the intrinsic state: `solid`, fill color, border color |
+| Factory | `TileFactory` | `get(TileKind)` creates each kind once, then returns the same object |
+| Client | `game.World`, `game.WorldGenerator` | the generator fills a `Tile[][]` with shared tiles; the world supplies the extrinsic state (screen position and size) when it draws |
+
+`World.isWall` and `WallGridIterator` read `isSolid()` from the same shared objects.
+
+### Measurements
+
+`FlyweightDemo` compares a new object for each tile ("separate") with the shared objects ("flyweight"):
+
+```bash
+java -cp out flyweight.FlyweightDemo
+```
+
+Captured output (JDK 27; the values change a little between runs):
+
+```text
+                                       separate    flyweight
+Memory, 1,000,000 tiles                91.24 MB      4.19 MB
+Create 1,000,000 tiles (average)       56.86 ms     15.27 ms
+Draw one frame, 513 tiles (average)     0.667 ms     0.632 ms
+```
+
+- **Memory:** approximately 22 times less. A separate tile is one `TileType` and two `Color` objects;
+  a shared tile is only one reference in the array.
+- **Creation:** approximately 3.7 times faster, because no new objects are made.
+- **Drawing:** almost no difference. Most of the time goes to filling the pixels, not to making the colors.
+
+The demo uses 1,000,000 tiles because 2400 are too few for a clear heap measurement. The previous map was a
+`boolean[][]` (about 1 byte per tile), which is smaller than an array of references. The flyweight therefore saves
+memory against one full object per tile, not against that grid. In the game, it removes up to 1026 temporary
+`Color` objects per drawn frame and puts the look and the behaviour of a tile in one class.
+
+## Interpreter
+
+The server reads commands from its terminal. The `interpreter` package gives them a small grammar, with one class for
+each rule:
+
+```text
+command := "give" target "ammo" number | "heal" target number | "list" | "stop"
+         | "bots" ( "stop" | "follow" ) | "say" text
+target  := "all" | "humans" | "bots" | player id
+number  := 1 .. 9999
+text    := the rest of the line
+```
+
+| Role | Class | Meaning |
+| --- | --- | --- |
+| Abstract expression | `Expression<T>` | `T interpret(Context)` |
+| Terminal | `NumberExpression` | the number |
+| Terminal | `TargetExpression` | the list of players that the word selects |
+| Terminal | `ListExpression` | shows every player with its id (bots have negative ids) |
+| Terminal | `StopExpression` | asks for a server stop; the console prints the answer first |
+| Terminal | `BotsExpression` | stops or starts the bots through the mediator |
+| Terminal | `SayExpression` | sends a text to all clients through the mediator |
+| Nonterminal | `GiveExpression` | adds ammo to the target players |
+| Nonterminal | `HealExpression` | adds health, up to the maximum of each player |
+| Context | `Context` | gives the expressions the players of the `GameFacade` and the `MatchMediator`; stores the stop request |
+| Parser | `CommandParser` | builds the expression tree, one method per grammar rule |
+| Client | `game.ServerConsole` | reads lines on its own thread, parses them and prints the result |
+
+`give humans ammo 50` becomes:
+
+```text
+GiveExpression
+├── TargetExpression(humans)
+└── NumberExpression(50)
+```
+
+The parser reads the full line before anything runs, so a line with a mistake changes nothing. `GameServer.run` is
+`synchronized` like the game loop, so a command always runs between two ticks. Example from a training server:
+
+```text
+> list
+Players in the match:
+  id -2   bot    NORMAL  HP 100/100, ammo 999
+  id -1   bot    HEAVY   HP 120/120, ammo 999
+  id 1    human  LIGHT   HP 80/80, ammo 999
+> give humans ammo 50
+Gave 50 ammo to 1 player(s)
+> heal 1 25
+Healed 1 player(s) by up to 25 HP
+> give all ammo 5 heal 1 5
+Unexpected 'heal' after the command
+```
+
+**Interpreter vs Command.** Interpreter finds the meaning of a text with a tree of grammar rules. Command stores one
+player action so that it can be undone. Console commands are not in the `CommandInvoker` history and have no `undo`.
+In training mode, the undo of a shot restores the ammo saved before that shot, so it can also remove ammo that the
+console gave after it.
+
+## Mediator
+
+The network clients, the bots and the server console must work together, but they do not call each other. Each one
+reports to `MatchMediator`, and the mediator decides who must react and how.
+
+| Role | Class |
+| --- | --- |
+| Mediator | `MatchMediator` (interface), `ServerMatchMediator` (contains all the rules) |
+| Colleague 1 | `GameServer.Client` (`ClientColleague`): one for each connected player |
+| Colleague 2 | `game.BotController` (`BotColleague`): controls all bots |
+| Colleague 3 | `game.ServerConsole` (`ConsoleColleague`): its `say` and `bots` commands reach the mediator through the Interpreter `Context` |
+
+| Sender | What it reports | Who the mediator tells |
+| --- | --- | --- |
+| client | connected | the console |
+| client | spawned, died, left | the console and the **other** clients |
+| bots | a bot caught a player | **only that player** |
+| console | `say <text>` | all clients |
+| console | `bots stop`, `bots follow` | the bots (the action) and all clients (the message); if there are no bots, only the console gets an answer |
+
+A text for a player travels as `MESSAGE|text`; `ClientFacade` gives it to `Game.onMessage` and the HUD shows it for
+three seconds. `ServerMain` connects the bots and the console to the mediator; clients are added when they connect.
+`GameServer` still runs the bots on every tick: that is the game loop, not communication between colleagues.
+
+Output of a training server with two clients (`HUD <-` is what a client received):
+
+```text
+[match] Player 1 joined the match
+      B(2) HUD <- Player 1 joined the match
+      A(1) HUD <- Bot -2 found you
+> bots stop
+      A(1) HUD <- The bots stopped
+The bots stopped
+      B(2) HUD <- The bots stopped
+```
+
+**Mediator vs Observer.** Both are in the project, and `GameServer.Client` has a role in both:
+
+| | Observer | Mediator |
+| --- | --- | --- |
+| Purpose | tell others that something changed | control how different classes work together |
+| Direction | one way: subject → observers | both ways: colleague → mediator → colleagues |
+| Who receives | every registered observer gets the same event | the mediator selects the receiver and the action |
+| Where the rules are | in each observer | in the mediator |
+| Here | `Player.notifyObservers(DAMAGED)`: the player does not know or select who listens | `mediator.botReached(-1, 1)`: the mediator tells only player 1 |
+| In `GameServer.Client` | `onPlayerEvent(PlayerEvent)` | `receiveMessage(String)` |
+
+**Mediator vs Facade.** `GameFacade` is a simple entrance to the game, and the classes behind it do not know it.
+Colleagues know their mediator and report to it.
+
 ## Class diagram
 
 ```mermaid
@@ -410,9 +657,6 @@ classDiagram
     MovementStrategy <|.. Walk
     MovementStrategy <|.. Sprint
     MovementStrategy <|.. Dash
-    WeaponStrategy <|.. Pistol
-    WeaponStrategy <|.. AssaultRifle
-    WeaponStrategy <|.. Shotgun
     WeaponStrategy <|.. LaserGunAdapter
     LaserGunAdapter --> LegacyLaserGun
     WeaponStrategy <|.. WeaponDecorator
@@ -436,6 +680,57 @@ classDiagram
     Game --> ClientFacade
     ClientFacade --> Protocol
     ClientFacade --> WebSocketClient
+    WeaponStrategy <|.. BulletWeapon
+    BulletWeapon <|-- Pistol
+    BulletWeapon <|-- AssaultRifle
+    BulletWeapon <|-- Shotgun
+    GameIterator <|.. PlayerMapIterator
+    GameIterator <|.. ListIndexIterator
+    GameIterator <|.. WallGridIterator
+    World --> WallGridIterator : wallTiles()
+    GameFacade --> PlayerMapIterator
+    GameFacade --> ListIndexIterator
+    GameObject <|.. Player
+    GameObject <|.. Bullet
+    GameObject <|.. Loot
+    GameObjectVisitor <|.. StateEncoderVisitor
+    GameObjectVisitor <|.. MatchStatisticsVisitor
+    GameObjectVisitor <|.. NearestTargetVisitor
+    Protocol --> StateEncoderVisitor
+    GameFacade --> MatchStatisticsVisitor
+    BotController --> NearestTargetVisitor
+    Tile <|.. TileType
+    TileFactory o-- Tile : shared tiles
+    WorldGenerator --> TileFactory
+    World o-- Tile : tile grid
+    WallGridIterator --> Tile
+    Expression <|.. NumberExpression
+    Expression <|.. TargetExpression
+    Expression <|.. ListExpression
+    Expression <|.. StopExpression
+    Expression <|.. BotsExpression
+    Expression <|.. SayExpression
+    Expression <|.. GiveExpression
+    Expression <|.. HealExpression
+    GiveExpression o-- Expression : target, amount
+    HealExpression o-- Expression : target, amount
+    Expression ..> Context
+    Context --> GameFacade
+    CommandParser ..> Expression : builds
+    ServerConsole --> CommandParser
+    ServerConsole --> GameServer
+    MatchMediator <|.. ServerMatchMediator
+    ServerMatchMediator o-- ClientColleague
+    ServerMatchMediator --> BotColleague
+    ServerMatchMediator --> ConsoleColleague
+    ClientColleague <|.. Client
+    PlayerObserver <|.. Client
+    BotColleague <|.. BotController
+    ConsoleColleague <|.. ServerConsole
+    GameServer --> MatchMediator
+    BotController --> MatchMediator
+    ServerConsole --> MatchMediator
+    Context --> MatchMediator
 ```
 
 ## Running it

@@ -23,13 +23,14 @@ import java.util.Map;
  *
  * <pre>
  * client to server: SPAWN|TYPE|WEAPON|ARMOR   INPUT|w|s|a|d|shoot|mouseX|mouseY|MOVEMENT
- * server to client: WELCOME|id|seed   SPAWNED   DIED   EVENT|TYPE|amount
+ * server to client: WELCOME|id|seed   SPAWNED   DIED   EVENT|TYPE|amount   MESSAGE|text
  *                   STATE|lastId|players|bullets|loot
  * </pre>
  */
 public final class Protocol {
     public static final String SPAWNED = "SPAWNED";
     public static final String DIED = "DIED";
+    private static final String MESSAGE_PREFIX = "MESSAGE|";
 
     public record SpawnRequest(PlayerType type, WeaponType weapon, ArmorType armor) {}
 
@@ -79,6 +80,14 @@ public final class Protocol {
 
     public static String event(PlayerEvent event) {
         return "EVENT|" + event.type().name() + "|" + event.amount();
+    }
+
+    /** A text for the player; everything after the first separator is the text. */
+    public static String message(String text) { return MESSAGE_PREFIX + text; }
+
+    /** Null if the message is not a MESSAGE. */
+    public static String parseMessage(String msg) {
+        return msg.startsWith(MESSAGE_PREFIX) ? msg.substring(MESSAGE_PREFIX.length()) : null;
     }
 
     /** Encodes the objects with a {@link StateEncoderVisitor}: every object visits its own section. */

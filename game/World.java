@@ -1,5 +1,6 @@
 package game;
 
+import flyweight.Tile;
 import iterator.GameIterator;
 import iterator.WallGridIterator;
 
@@ -11,14 +12,14 @@ public class World {
     public static final int LOOT_EXCLUSION_RADIUS = 2 * TILE;
     private final int width;
     private final int height;
-    private final boolean[][] walls;
+    private final Tile[][] tiles;
     private final ArrayList<Loot> loot;
     private final long seed;
 
-    World(int width, int height, boolean[][] walls, ArrayList<Loot> loot, long seed) {
+    World(int width, int height, Tile[][] tiles, ArrayList<Loot> loot, long seed) {
         this.width = width;
         this.height = height;
-        this.walls = walls;
+        this.tiles = tiles;
         this.loot = loot;
         this.seed = seed;
     }
@@ -28,8 +29,8 @@ public class World {
     public int getHeight() { return height * TILE; }
     public ArrayList<Loot> getLoot() { return loot; }
 
-    /** Iterator over the wall tiles of the 2D wall grid, as tile coordinates. */
-    public GameIterator<Point> wallTiles() { return new WallGridIterator(walls); }
+    /** Iterator over the wall tiles of the 2D tile grid, as tile coordinates. */
+    public GameIterator<Point> wallTiles() { return new WallGridIterator(tiles); }
 
     /** Places one pickup outside every existing pickup's two-tile radius. */
     public boolean spawnLoot(Random random) {
@@ -63,7 +64,7 @@ public class World {
     public boolean isWall(int pixelX, int pixelY) {
         int tx = Math.floorDiv(pixelX, TILE), ty = Math.floorDiv(pixelY, TILE);
         if (tx < 0 || ty < 0 || tx >= width || ty >= height) return true;
-        return walls[ty][tx];
+        return tiles[ty][tx].isSolid();
     }
 
     public boolean collidesWithWall(double x, double y, int radius) {
@@ -84,11 +85,7 @@ public class World {
 
         for (int y = startY; y < endY; y++) {
             for (int x = startX; x < endX; x++) {
-                int sx = x * TILE - cameraX, sy = y * TILE - cameraY;
-                g.setColor(walls[y][x] ? new Color(70,70,75) : new Color(45,45,48));
-                g.fillRect(sx, sy, TILE, TILE);
-                g.setColor(new Color(52,52,55));
-                g.drawRect(sx, sy, TILE, TILE);
+                tiles[y][x].draw(g, x * TILE - cameraX, y * TILE - cameraY, TILE);
             }
         }
 

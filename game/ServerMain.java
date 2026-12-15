@@ -3,11 +3,13 @@ package game;
 import abstractfactory.CombatFactory;
 import abstractfactory.TrainingFactory;
 import facade.GameFacade;
+import mediator.ServerMatchMediator;
 
 /**
  * Usage: java game.ServerMain [--training] [port]
  * <p>
  * --training: players cannot die, get 999 ammo and logged shots, occasional moves are flagged as invalid and undone, and two bots chase the closest player.
+ * In both modes, commands typed in the terminal are run by the {@link ServerConsole}.
  */
 public class ServerMain {
     private static final int TRAINING_BOTS = 2;
@@ -16,17 +18,26 @@ public class ServerMain {
 
     public static void main(String[] args) throws Exception {
         int port = 8080;
-        boolean training = true;
+        boolean training = false;
         for (String arg : args) {
             if (arg.equals("--training")) training = true;
             else port = Integer.parseInt(arg);
         }
 
+        ServerMatchMediator mediator = new ServerMatchMediator();
+        GameFacade game;
+        BotController bots = null;
         if (training) {
-            GameFacade game = new GameFacade(new TrainingFactory(), TRAINING_INVALID_MOVE_CHANCE);
-            new GameServer(port, game, new BotController(game, TRAINING_BOTS)).start();
+            game = new GameFacade(new TrainingFactory(), TRAINING_INVALID_MOVE_CHANCE);
+            bots = new BotController(game, TRAINING_BOTS, mediator);
         } else {
-            new GameServer(port, new GameFacade(new CombatFactory())).start();
+            game = new GameFacade(new CombatFactory());
         }
+        GameServer server = new GameServer(port, game, bots, mediator);
+        ServerConsole console = new ServerConsole(server, game, mediator);
+        mediator.setBots(bots);
+        mediator.setConsole(console);
+        console.start();
+        server.start();
     }
 }
