@@ -7,6 +7,8 @@ import composite.BotUnit;
 import facade.GameFacade;
 import facade.PlayerInput;
 import iterator.GameIterator;
+import mediator.BotColleague;
+import mediator.MatchMediator;
 import strategy.MovementType;
 import strategy.WeaponType;
 import visitor.NearestTargetVisitor;
@@ -22,8 +24,9 @@ import java.util.Map;
  * Server-side bots. They play through the same {@link GameFacade} calls a network client uses
  * (spawn, applyInput) and walk toward a human player, routing around walls. Composite client: it drives one
  * {@link BotUnit}, a single bot or a squad, without knowing which.
+ * Mediator colleague: reports to the {@link MatchMediator} when a bot catches a player, and is told by it to stop or follow.
  */
-public final class BotController {
+public final class BotController implements BotColleague {
     /** Bots stop this close to their target instead of jittering on top of it. */
     private static final double STOP_DISTANCE = 60;
     /**
@@ -34,6 +37,7 @@ public final class BotController {
     private static final int[][] STEPS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     private final GameFacade game;
+    private final MatchMediator mediator;
     private final BotUnit root;
     private final List<Integer> botIds;
     /** Players and routes for the current tick, so bots chasing the same tile share one search. */
@@ -42,9 +46,13 @@ public final class BotController {
     /** The map is rebuilt from the shared seed, exactly like a client does, to find routes. */
     private final boolean[][] open;
     private final int cols, rows;
+    /** Bot id to the id of the player it has caught, so each catch is reported once. */
+    private final Map<Integer, Integer> caught = new HashMap<>();
+    private boolean following = true;
 
-    public BotController(GameFacade game, BotUnit root) {
+    public BotController(GameFacade game, BotUnit root, MatchMediator mediator) {
         this.game = game;
+        this.mediator = mediator;
         this.root = root;
         this.botIds = root.ids();
 
@@ -60,6 +68,8 @@ public final class BotController {
         }
     }
 
+    @Override public void setFollowing(boolean following) { this.following = following; }
+
     /** One tick for every bot: the bot tree decides who chases whom, {@link #drive} moves each bot. */
     public void update(long now) {
         players = game.players();
@@ -67,15 +77,35 @@ public final class BotController {
         root.update(this, now, null);
     }
 
-    /** Respawns the bot if it is missing, then gives it one tick of input chasing the target (or its closest human). */
+    /**
+     * Respawns the bot if it is missing, then, unless the bots were stopped, gives it one tick of input chasing
+     * the target (or its closest human).
+     */
     public void drive(int id, PlayerType type, Player target, long now) {
         Player bot = game.hasPlayer(id) ? find(id) : game.spawn(id, type, WeaponType.ASSAULT_RIFLE, ArmorType.PLATED);
+        if (!following) return;
         if (target == null) target = closestHuman(bot);
-        if (bot == null || target == null) return;
+        if (bot == null || target == null) {
+            caught.remove(id);
+            return;
+        }
+        reportCatch(bot, target);
         Player chased = target;
         int[][] route = routes.computeIfAbsent(tileY(chased) * cols + tileX(chased),
                 k -> distancesFrom(tileX(chased), tileY(chased)));
         game.applyInput(id, chase(bot, chased, route), now);
+    }
+
+    /** The player must get twice as far away before the same bot can catch it again. */
+    private void reportCatch(Player bot, Player target) {
+        double distance = Math.hypot(target.x - bot.x, target.y - bot.y);
+        Integer previous = caught.get(bot.id);
+        if (distance <= STOP_DISTANCE && (previous == null || previous != target.id)) {
+            caught.put(bot.id, target.id);
+            mediator.botReached(bot.id, target.id);
+        } else if (distance > 2 * STOP_DISTANCE) {
+            caught.remove(bot.id);
+        }
     }
 
     /** The human closest to the given bot, or null if that bot is not in the match. */

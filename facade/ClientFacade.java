@@ -21,6 +21,7 @@ public final class ClientFacade {
         default void onSpawned() {}
         default void onDied() {}
         default void onEvent(PlayerEvent event) {}
+        default void onMessage(String text) {}
         default void onState(GameState state) {}
         default void onDisconnected() {}
     }
@@ -70,6 +71,10 @@ public final class ClientFacade {
                     listener.onEvent(new PlayerEvent(playerId, PlayerEvent.Type.valueOf(parts[1]),
                             Integer.parseInt(parts[2])));
                 } catch (IllegalArgumentException ignored) {}
+            }
+            case "MESSAGE" -> {
+                String message = Protocol.parseMessage(text);
+                if (message != null) listener.onMessage(message);
             }
             case "STATE" -> {
                 GameState state = Protocol.parseState(text);

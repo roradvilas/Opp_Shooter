@@ -193,8 +193,12 @@ public class Game extends JPanel implements Runnable, ClientFacade.Listener {
         });
     }
 
-    @Override public void onEvent(PlayerEvent event) {
-        notification = event.message();
+    @Override public void onEvent(PlayerEvent event) { showNotification(event.message()); }
+
+    @Override public void onMessage(String text) { showNotification(text); }
+
+    private void showNotification(String text) {
+        notification = text;
         notificationUntil = System.currentTimeMillis() + 3000;
     }
 

@@ -8,7 +8,7 @@ import java.util.function.Consumer;
  * <ul>
  *   <li>{@link PlayerMapIterator} - players in a {@code Map<Integer, Player>} (hash map),</li>
  *   <li>{@link ListIndexIterator} - bullets and loot in a {@code List} (array list),</li>
- *   <li>{@link WallGridIterator} - wall tiles in a {@code boolean[][]} (2D array).</li>
+ *   <li>{@link WallGridIterator} - wall tiles in a {@code Tile[][]} (2D array).</li>
  * </ul>
  * Client code only ever uses these operations, whatever the structure behind them.
  */
