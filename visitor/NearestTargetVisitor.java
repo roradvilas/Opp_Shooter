@@ -7,18 +7,12 @@ import prototype.Bullet;
 import java.util.Objects;
 import java.util.function.IntPredicate;
 
-/**
- * Concrete visitor: finds the living player closest to a seeker, skipping the ids the caller excludes.
- * Bullets and loot are not targets, so their visits do nothing. {@code game.BotController} uses it to pick
- * the human each bot chases.
- */
 public final class NearestTargetVisitor implements GameObjectVisitor {
     private final Player seeker;
     private final IntPredicate excluded;
     private Player nearest;
     private double nearestDistance = Double.MAX_VALUE;
 
-    /** @param excluded ids that are never targets (for bots: every bot id); the seeker itself is always skipped */
     public NearestTargetVisitor(Player seeker, IntPredicate excluded) {
         this.seeker = Objects.requireNonNull(seeker);
         this.excluded = Objects.requireNonNull(excluded);
@@ -37,8 +31,5 @@ public final class NearestTargetVisitor implements GameObjectVisitor {
 
     @Override public void visitLoot(Loot loot) {}
 
-    /** The closest target, or null if none was visited. */
     public Player nearest() { return nearest; }
-
-    public double distance() { return nearestDistance; }
 }

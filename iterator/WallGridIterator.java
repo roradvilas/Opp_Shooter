@@ -5,10 +5,6 @@ import flyweight.Tile;
 import java.awt.Point;
 import java.util.NoSuchElementException;
 
-/**
- * Concrete iterator over a 2D array of tiles ({@code tiles[y][x]}). It walks the grid row by row and returns
- * only the tiles that are walls, as tile coordinates ({@code Point.x} = column, {@code Point.y} = row).
- */
 public final class WallGridIterator implements GameIterator<Point> {
     private final Tile[][] tiles;
     private int row, column;
