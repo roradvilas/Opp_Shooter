@@ -8,10 +8,6 @@ import prototype.Bullet;
 import java.util.EnumMap;
 import java.util.Map;
 
-/**
- * Concrete visitor: adds up a summary of the match (players and their health and ammo, bullets in flight
- * and the damage they carry, loot on the ground by type). {@code facade.GameFacade} logs it periodically.
- */
 public final class MatchStatisticsVisitor implements GameObjectVisitor {
     private int players, alivePlayers, totalHealth, totalMaxHealth, totalAmmo;
     private int bullets, damageInFlight;

@@ -4,10 +4,6 @@ import bridge.Player;
 import game.Loot;
 import prototype.Bullet;
 
-/**
- * Concrete visitor: encodes every visited object into its section of the
- * {@code STATE|lastId|players|bullets|loot} message. {@code facade.Protocol.state} drives it.
- */
 public final class StateEncoderVisitor implements GameObjectVisitor {
     private final StringBuilder players = new StringBuilder();
     private final StringBuilder bullets = new StringBuilder();
@@ -32,7 +28,6 @@ public final class StateEncoderVisitor implements GameObjectVisitor {
         separate(loot).append(l.x()).append(',').append(l.y()).append(',').append(l.type().name());
     }
 
-    /** The finished message for everything visited so far. */
     public String message(int lastSpawnedId) {
         return "STATE|" + lastSpawnedId + "|" + players + "|" + bullets + "|" + loot;
     }
