@@ -32,6 +32,4 @@ public final class NearestTargetVisitor implements GameObjectVisitor {
     @Override public void visitLoot(Loot loot) {}
 
     public Player nearest() { return nearest; }
-
-    public double distance() { return nearestDistance; }
 }
