@@ -19,8 +19,8 @@ public final class TileFactory {
     static Tile create(TileKind kind) {
         Color border = new Color(52, 52, 55);
         return switch (kind) {
-            case FLOOR -> new TileType(false, new Color(45, 45, 48), border);
-            case WALL -> new TileType(true, new Color(70, 70, 75), border);
+            case FLOOR -> new ConcreteTile(false, new Color(45, 45, 48), border);
+            case WALL -> new ConcreteTile(true, new Color(70, 70, 75), border);
         };
     }
 }

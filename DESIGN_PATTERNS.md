@@ -1,8 +1,8 @@
 # Game design patterns
 
 Every pattern lives in its own Java package. Non-pattern code (map, loot, Swing client, WebSocket
-code, `GameServer`, `BotController`) is in package `game`. The repository has three demo classes,
-`prototype.PrototypeDemo`, `flyweight.FlyweightDemo` and `proxy.ProxyDemo`; the other outputs quoted below were captured from throwaway demo runs of the
+code, `GameServer`, `BotController`) is in package `game`. The repository has two demo classes,
+`prototype.PrototypeDemo` and `flyweight.FlyweightDemo`; the other outputs quoted below were captured from throwaway demo runs of the
 classes described.
 
 | Requirement | Package | Implementation and evidence |
@@ -22,14 +22,9 @@ classes described.
 | m. Template Method, 2+ concrete classes (`final` or `sealed`) | `templatemethod` | abstract `BulletWeapon` with the `final` template method `fire()`; 3 `final` concrete classes `strategy.Pistol`, `strategy.AssaultRifle`, `strategy.Shotgun`. |
 | n. Iterator, 3+ classes over different data structures | `iterator` | `GameIterator` (`hasNext`, `next`, `reset`); `PlayerMapIterator` (hash map), `ListIndexIterator` (array list), `WallGridIterator` (2D array). |
 | o. Visitor, 3+ visitors | `visitor` | elements `Player`, `Bullet`, `Loot` (`GameObject.accept`); visitors `StateEncoderVisitor`, `MatchStatisticsVisitor`, `NearestTargetVisitor`. |
-| p. Chain of Responsibility, chain of 4+ elements | `chain` | abstract `LootHandler` with a `successorsList` and the `final` forwarding method `handleRequest()`; 5 handlers `AmmoLootHandler` → `HealthLootHandler` → `RapidFireLootHandler` → `DamageBoostLootHandler` → `ShieldLootHandler`, built by `LootChain`; client `Player.collectLoot`. |
-| q. Memento, secure restore | `memento` | narrow interface `PlayerMemento` (no methods); private wide interface `WideMemento` and private memento records nested in originator `Player`; `restore()` accepts only the player's own mementos; caretakers are the commands and `CommandInvoker`; client `GameFacade`. |
-| r. State, 4+ states, state diagram | `state` | `PlayerState`; `SpawnProtectedState`, `NormalState`, `WoundedState`, `DeadState`; context `Player`; diagram and comparison with Strategy below. |
-| s. Flyweight, speed and memory measurements | `flyweight` | `Tile`, `TileType`, `TileFactory`: the 2400 map tiles share 2 objects; `FlyweightDemo` measures memory and speed. |
-| t. Interpreter, console commands | `interpreter` | `Expression` with 2 nonterminal and 6 terminal expressions; `CommandParser`, `Context`; client `game.ServerConsole`. |
-| u. Mediator, 3+ different classes, vs Observer | `mediator` | `MatchMediator`, `ServerMatchMediator`; colleagues `GameServer.Client`, `BotController`, `ServerConsole`; comparison with Observer below. |
-| v. Composite | `composite` | component `BotUnit`, leaf `Bot`, composite `BotSquad` (holds bots or squads); client `game.BotController`; a squad chases one shared target. |
-| w. Proxy, speed and memory measured | `proxy` | subject `GameService`, real subject `facade.GameFacade`; protection proxy `ClientGameProxy` (one per connection, in `game.GameServer`); virtual proxy `LazyGameProxy` (delayed creation); measurements by `ProxyDemo` (below). |
+| p. Flyweight, speed and memory measurements | `flyweight` | `Tile`, `TileType`, `TileFactory`: the 2400 map tiles share 2 objects; `FlyweightDemo` measures memory and speed. |
+| q. Interpreter, console commands | `interpreter` | `Expression` with 2 nonterminal and 6 terminal expressions; `CommandParser`, `Context`; client `game.ServerConsole`. |
+| r. Mediator, 3+ different classes, vs Observer | `mediator` | `MatchMediator`, `ServerMatchMediator`; colleagues `GameServer.Client`, `BotController`, `ServerConsole`; comparison with Observer below. |
 
 `Player`, `PlayerType` and the three player classes are in `bridge` because they are the Bridge
 abstraction. `Bullet` is in `prototype`. State they expose (`Player.health`, `Bullet.damage`, ...)
@@ -252,12 +247,9 @@ adapter `LaserGunAdapter`. `LaserFactory` returns
 
 | Command | `execute` | `undo` |
 | --- | --- | --- |
-| `MoveCommand` | keeps `player.savePosition()`; `player.move(...)` | `player.restore(...)` |
-| `ShootCommand` | keeps `player.saveShotState()` (ammo, lastShot); fires into `out` | `player.restore(...)`; fired bullets get `alive = false` |
-| `SwitchMovementCommand` | keeps `player.saveMovement()` (type + strategy); `setMovement` | `player.restore(...)` |
-
-The saved state is held as Memento objects (see Memento below), so the commands never read or write the saved
-values themselves.
+| `MoveCommand` | saves x, y; `player.move(...)` | restores x, y |
+| `ShootCommand` | saves ammo, lastShot; fires into `out` | restores both; fired bullets get `alive = false` |
+| `SwitchMovementCommand` | saves previous type + strategy; `setMovement` | re-equips the saved pair |
 
 `CommandInvoker` keeps a `Deque<Command>` capped at 100: `run` executes and pushes, `undo`
 pops and undoes; `undo(count)` repeats that for up to `count` commands, newest first, and returns what
@@ -476,8 +468,7 @@ object accept the visitor.
 | `MatchStatisticsVisitor` | counts players, alive, HP, ammo | counts live bullets and their damage | counts pickups by type | `GameFacade.statistics()`; `tick` logs `summary()` every 30 s |
 | `NearestTargetVisitor` | keeps the closest living player that is not the seeker or excluded | ignored | ignored | `BotController`: each bot's target (bots excluded) |
 
-`Protocol.state` produced exactly the same text as before (checked against the old implementation). Since the State
-pattern was added, every player row also ends with `,shield,state` (e.g. `,0,NORMAL`). A check run at the time gave:
+`Protocol.state` produces exactly the same text as before (checked against the old implementation). A check run gave:
 
 ```text
 STATE|2|1,100,201,100,60,0,NORMAL,100,1.25,ASSAULT_RIFLE,KEVLAR,80,80;2,300,50,90,60,0,HEAVY,120,0.0,ASSAULT_RIFLE,NONE,0,0|7,120,207;8,294,69;9,292,68;10,288,66|60,60,AMMO;140,60,HEALTH;220,60,AMMO
@@ -487,335 +478,6 @@ NearestTargetVisitor: bot -1 targets player 7 at 50.0 px
 
 In a 24-second simulated training match through `GameFacade` and `BotController`, the closest bot went from 657 px
 to 58 px from the human (it stops at 60 px), with its target chosen by `NearestTargetVisitor`.
-
-## Chain of Responsibility
-
-Intent: the sender of a request is not coupled to its receiver; the request goes along a chain of handlers until
-one of them takes it. Here the request is a loot pickup, and `Player.collectLoot(type)` (the client) used to be an
-if-else over the loot type. Now it hands the pickup to a chain and does not know which handler takes it, like the
-single coin slot of a vending machine that accepts every kind of coin.
-
-```text
-Player.collectLoot(type) ──► Ammo ──► Health ──► RapidFire ──► DamageBoost ──► Shield ──► (end: unhandled)
-```
-
-| Handler | Handles | Refuses (loot stays on the ground) |
-| --- | --- | --- |
-| `AmmoLootHandler` | `AMMO`: +5 ammo | never |
-| `HealthLootHandler` | `HEALTH`: up to +25 HP | at full health |
-| `RapidFireLootHandler` | `RAPID_FIRE`: wraps the weapon in `RapidFireDecorator` | the weapon already has one |
-| `DamageBoostLootHandler` | `DAMAGE_BOOST`: wraps the weapon in `DamageBoostDecorator` | the weapon already has one |
-| `ShieldLootHandler` | `SHIELD` (new): 40 shield points that absorb damage before armor and health | a shield is still up |
-
-| Role | Class |
-| --- | --- |
-| Handler | abstract class `chain.LootHandler`: `-successorsList`, `+addSuccessor(h)`, `+handleRequest(player, type): boolean` (final, does the forwarding) |
-| ConcreteHandler | `AmmoLootHandler`, `HealthLootHandler`, `RapidFireLootHandler`, `DamageBoostLootHandler`, `ShieldLootHandler` (all `final`); each implements `handles(type)` and `apply(player)` |
-| RequestSender | `bridge.Player`: `collectLoot(type)` calls `LOOT_CHAIN.handleRequest(this, type)` on the first handler |
-
-```mermaid
-classDiagram
-    direction LR
-    class Player {
-        <<RequestSender>>
-        -LootHandler LOOT_CHAIN$
-        +collectLoot(LootType type) boolean
-    }
-    class LootHandler {
-        <<abstract>>
-        -List~LootHandler~ successorsList
-        +addSuccessor(LootHandler h) void
-        +handleRequest(Player p, LootType type) boolean
-        #handles(LootType type)* boolean
-        #apply(Player p)* boolean
-    }
-    class AmmoLootHandler
-    class HealthLootHandler
-    class RapidFireLootHandler
-    class DamageBoostLootHandler
-    class ShieldLootHandler
-    class LootChain {
-        +standard()$ LootHandler
-    }
-    Player --> LootHandler
-    LootHandler o--> "*" LootHandler : -successorsList
-    LootHandler <|-- AmmoLootHandler
-    LootHandler <|-- HealthLootHandler
-    LootHandler <|-- RapidFireLootHandler
-    LootHandler <|-- DamageBoostLootHandler
-    LootHandler <|-- ShieldLootHandler
-    LootChain ..> LootHandler : links
-```
-
-- Each handler decides: if the type is its own, it handles it (picks the loot up or refuses it) and returns the
-  answer; otherwise `handleRequest` offers the request to its successors in order and stops at the first that
-  takes it. Exactly one handler is responsible for each type.
-- List and tree: every handler has a list of successors, so handlers could form a tree. `LootChain.standard()`
-  gives each handler one successor, which makes the chain a line: the list case of the same structure.
-- Broken chain: the forwarding is written once, in the `final` method `LootHandler.handleRequest()` (a Template
-  Method), instead of each concrete handler overriding `handleRequest` and calling `super`. Concrete handlers only
-  implement `handles(type)` and `apply(player)`, so none can forget to forward and break the chain.
-- Default at the end: a request that reaches a handler with no successors without being handled is unhandled; it is
-  logged and `handleRequest` returns false, so the loot simply stays. A chain without a `ShieldLootHandler` shows it:
-  `No loot handler for SHIELD (end of chain at AmmoLootHandler), the pickup stays on the ground`.
-- Return value: false means the loot was not picked up, either because the responsible handler refused it or
-  because no handler took it; for the sender both mean the loot stays on the ground.
-- Configuration in one place: `LootChain.standard()` builds the chain; `Player` keeps one shared instance (the
-  handlers hold no data).
-- Open/Closed: the `SHIELD` loot type was added as one new handler class and one `addSuccessor` line in
-  `LootChain`; no other handler and not `Player.collectLoot` changed.
-
-## Memento
-
-Intent: save and restore an object's state without breaking its encapsulation. Used for command undo, the use the
-pattern names itself ("Commands can use mementos to maintain state for undoable operations").
-
-| Role | Class |
-| --- | --- |
-| Narrow memento | `memento.PlayerMemento`: marker interface with no methods; the caretaker only sees this type, so it can keep a memento and pass it back but not read or change it |
-| Wide memento | `Player.WideMemento extends PlayerMemento`: private interface nested in `Player`; only the originator uses it |
-| Memento | `PositionMemento` (x, y), `ShotMemento` (ammo, lastShot), `MovementMemento` (type, strategy): private records nested in `Player`, implementing `WideMemento`; getters only, `final` fields, no setters |
-| Originator | `bridge.Player`: `savePosition()`, `saveShotState()`, `saveMovement()` create mementos; `restore(PlayerMemento)` casts to `WideMemento` and reads the values back |
-| Caretaker | the commands (`MoveCommand`, `ShootCommand`, `SwitchMovementCommand`) each keep the narrow memento saved before they ran (`-before`) and hand it back on undo; `CommandInvoker` keeps the list (`history`, max 100) and decides how far to roll back |
-| Client | `facade.GameFacade`: holds the originators (`players`) and the caretakers (`invokers`), runs the commands, and calls `undo(20)` when a packet is invalid |
-
-```mermaid
-classDiagram
-    direction LR
-    class PlayerMemento {
-        <<interface>>
-    }
-    class WideMemento {
-        <<private interface>>
-        +owner() Player
-    }
-    class PositionMemento {
-        <<private record>>
-        -Player owner
-        -double x
-        -double y
-        +x() double
-        +y() double
-    }
-    class ShotMemento {
-        <<private record>>
-        -Player owner
-        -int ammo
-        -long lastShot
-        +ammo() int
-        +lastShot() long
-    }
-    class MovementMemento {
-        <<private record>>
-        -Player owner
-        -MovementType type
-        -MovementStrategy strategy
-        +type() MovementType
-        +strategy() MovementStrategy
-    }
-    class Player {
-        <<Originator>>
-        +double x
-        +double y
-        +int ammo
-        +long lastShot
-        -MovementType movementType
-        -MovementStrategy movement
-        +savePosition() PlayerMemento
-        +saveShotState() PlayerMemento
-        +saveMovement() PlayerMemento
-        +restore(PlayerMemento m) void
-    }
-    class Command {
-        <<interface>>
-        +execute() String
-        +undo() String
-    }
-    class MoveCommand {
-        -PlayerMemento before
-    }
-    class ShootCommand {
-        -PlayerMemento before
-    }
-    class SwitchMovementCommand {
-        -PlayerMemento before
-    }
-    class CommandInvoker {
-        <<Caretaker>>
-        -Deque~Command~ history
-        +run(Command c) String
-        +undo() String
-        +undo(int count) List~String~
-    }
-    class GameFacade {
-        <<Client>>
-        -Map~Integer, Player~ players
-        -Map~Integer, CommandInvoker~ invokers
-    }
-
-    WideMemento --|> PlayerMemento
-    PositionMemento ..|> WideMemento
-    ShotMemento ..|> WideMemento
-    MovementMemento ..|> WideMemento
-    Player ..> WideMemento : Wide
-    Command <|.. MoveCommand
-    Command <|.. ShootCommand
-    Command <|.. SwitchMovementCommand
-    MoveCommand o--> PlayerMemento : Narrow
-    ShootCommand o--> PlayerMemento : Narrow
-    SwitchMovementCommand o--> PlayerMemento : Narrow
-    CommandInvoker o--> "0..100" Command : -history
-    GameFacade --> "*" Player : -players
-    GameFacade --> "*" CommandInvoker : -invokers
-```
-
-`WideMemento` and the memento records are nested inside `Player` (not drawn as nesting above). Compared with the textbook
-version, where `IWideMemento` is public and the caretaker is only asked not to cast to it, here the compiler enforces it:
-code outside `Player` that tries gets `error: WideMemento has private access in Player`.
-
-Secure restore:
-- `WideMemento` and the memento records are `private` inside `Player`, so no other class can read the saved values
-  (Java enforces it, unlike dynamic languages), and records have no setters, so nobody can change them.
-- `restore()` accepts only a memento created by the same player; another player's memento is rejected:
-  `Player 3 can only restore its own mementos`.
-- Mementos are narrow on purpose: each saves only what its command changes. Undo therefore does not wipe out
-  damage taken or loot picked up in between, which a full snapshot of the player would.
-
-Memory and lifecycle: a memento holds the owner and 2 values; the history is capped at 100 commands per player, and when a player
-is removed `GameFacade.remove` drops its `CommandInvoker`, and with it the mementos.
-
-Why not Prototype (clone the player) instead: a clone is a full snapshot, so undo would also reset health and
-pickups, and `Player` has links that are hard to copy (observers, decorated weapons).
-
-A check run (move, shoot, switch to sprint, then take 20 damage and pick up a shield, then undo 3):
-
-```text
-Player 3 moved (100.0, 100.0) -> (103.2, 100.0)
-Player 3 fired 1 bullet(s), ammo 60 -> 59
-Player 3 movement WALK -> SPRINT
-Player 3 movement restored to WALK
-Player 3 shot undone, 1 bullet(s) removed, ammo 60
-Player 3 move undone (103.2, 100.0) -> (100.0, 100.0)
-health 80, shield 40 afterwards: the damage and the pickup were not undone
-```
-
-## State
-
-Intent: the player's behaviour changes with its internal state, so it "appears to change its class". `Player` is the
-context; it holds a `PlayerState` and delegates to it instead of checking `health > 0` in several places.
-
-| Role | Class |
-| --- | --- |
-| Context | `bridge.Player`: `-state: PlayerState`, `setState()`, `timeInState()`; its requests delegate to the state (`canShoot(now)` → `state.canShoot()`, `damage()` → `state.canTakeDamage()`, `move()` → `state.speedMultiplier()`, `update(now)` → `state.onTick(this, now)`) |
-| State | interface `state.PlayerState` |
-| ConcreteState | `SpawnProtectedState`, `NormalState`, `WoundedState`, `DeadState`: one shared `INSTANCE` each |
-| Client | `facade.GameFacade`: calls `update(now)` every tick and uses the player; it never picks a state |
-
-```mermaid
-classDiagram
-    direction LR
-    class Player {
-        <<Context>>
-        -PlayerState state
-        -long stateSince
-        +getState() PlayerState
-        +setState(PlayerState next) void
-        +timeInState(long now) long
-        +update(long now) void
-        +canShoot(long now) boolean
-        +damage(int amount) void
-        +move(...) void
-        +collectLoot(LootType type) boolean
-    }
-    class PlayerState {
-        <<interface>>
-        +type() PlayerStateType
-        +acceptsInput() boolean
-        +canShoot() boolean
-        +canTakeDamage() boolean
-        +blocksBullets() boolean
-        +speedMultiplier() double
-        +onTick(Player p, long now) void
-        +onHealthChanged(Player p) void
-    }
-    class SpawnProtectedState {
-        +INSTANCE$
-    }
-    class NormalState {
-        +INSTANCE$
-    }
-    class WoundedState {
-        +INSTANCE$
-    }
-    class DeadState {
-        +INSTANCE$
-    }
-    Player o--> PlayerState : -state
-    PlayerState <|.. SpawnProtectedState
-    PlayerState <|.. NormalState
-    PlayerState <|.. WoundedState
-    PlayerState <|.. DeadState
-    SpawnProtectedState ..> NormalState : next
-    NormalState ..> WoundedState : next
-    NormalState ..> DeadState : next
-    WoundedState ..> NormalState : next
-    WoundedState ..> DeadState : next
-    PlayerState ..> Player : setState()
-```
-
-The dashed "next" arrows are what Strategy does not have: the concrete states know their successors and switch the
-context themselves through `player.setState(...)`. Compared with the textbook diagram (one `Handle()`, called by
-`Request()`), `PlayerState` has one method per state-dependent request, and the methods that make transitions take the
-context as a parameter instead of storing it, so the state objects can be shared.
-
-| State | Input | Shoot | Take damage | Blocks bullets | Speed | Leaves when |
-| --- | --- | --- | --- | --- | --- | --- |
-| `SpawnProtectedState` | yes | no | no | yes (they stop, no harm) | 100% | 3 s have passed → Normal |
-| `NormalState` | yes | yes | yes | yes | 100% | HP below 30% → Wounded; HP 0 → Dead |
-| `WoundedState` | yes | yes | yes | yes | 75% | HP back to 30%+ (health pickup) → Normal; HP 0 → Dead |
-| `DeadState` | no | no | no | no (they fly through) | 0 | final: the body stays 2 s, then the server removes it |
-
-```mermaid
-stateDiagram-v2
-    [*] --> SpawnProtected : spawn
-    SpawnProtected --> Normal : 3 s passed
-    Normal --> Wounded : HP < 30%
-    Wounded --> Normal : health pickup, HP >= 30%
-    Normal --> Dead : HP = 0
-    Wounded --> Dead : HP = 0
-    Dead --> [*] : body removed after 2 s (respawn creates a new player)
-```
-
-- Interface kept small: only operations that differ by state (`acceptsInput`, `canShoot`, `canTakeDamage`,
-  `blocksBullets`, `speedMultiplier`) plus the two transition hooks `onTick(player, now)` and `onHealthChanged(player)`.
-- Who changes the state: the concrete states. For example `NormalState.onHealthChanged` sets `WoundedState`. The
-  states therefore know their successors; that is the price for keeping the transition rules out of `Player`.
-- Operations not allowed in a state: no exceptions (that would break Liskov substitution); the state answers
-  `canShoot() == false` and the action is simply not performed. Every transition is logged
-  (`Player 10 state NORMAL -> WOUNDED`).
-- Shared state objects: the states keep no data. The player is passed in as a parameter, and the context keeps the
-  time the state was entered (`Player.timeInState`), so each state is a single shared instance (`INSTANCE`),
-  i.e. Singleton, with the timing as extrinsic data in the Flyweight sense.
-- Clients see it: the STATE message carries each player's state; the client draws spawn protection as a blinking
-  white ring, Wounded as a blinking red ring, a dead body grey with a cross, and shows the state in the HUD.
-
-State vs Strategy: both delegate to a composed object, but they solve different problems. State is *what* the player
-is right now (protected, wounded, dead): the states know each other and switch themselves when something happens inside
-the player. Strategy (`MovementStrategy`) is *how* the player does one task (moving): the client picks it from outside
-(`SwitchMovementCommand`), and the strategies know nothing about each other.
-
-A check run through `GameFacade` (ticks at the given times):
-
-```text
-t=0      spawn                -> SPAWN_PROTECTED; 50 damage ignored; canShoot false
-t=2.999s                      still SPAWN_PROTECTED
-t=3s     Player 10 state SPAWN_PROTECTED -> NORMAL
-         71 damage (29 HP)    Player 10 state NORMAL -> WOUNDED   (moves 2.40 instead of 3.20 per tick)
-         health pickup (54)   Player 10 state WOUNDED -> NORMAL
-         54 damage (0 HP)     Player 10 state NORMAL -> DEAD; input ignored; STATE message says DEAD
-t=5.099s                      body still in the world
-t=5.1s                        removed; the server sends DIED and the client shows the respawn screen
-```
 
 ## Flyweight
 
@@ -965,118 +627,6 @@ The bots stopped
 **Mediator vs Facade.** `GameFacade` is a simple entrance to the game, and the classes behind it do not know it.
 Colleagues know their mediator and report to it.
 
-## Composite
-
-Package `composite`, client `game.BotController`. Training mode's bots form a tree: a `BotSquad` holds
-`BotUnit`s, which are single `Bot`s or other squads. `BotController` holds one root `BotUnit` and calls
-`root.update(this, now, null)` every tick without knowing whether it is a bot or a squad.
-
-| Class | Role | `ids()` | `update(bots, now, target)` |
-| --- | --- | --- | --- |
-| `BotUnit` | component (interface) | ids of every bot in the unit | one tick of play; `target` null = choose your own |
-| `Bot` (record: id, class) | leaf | `[id]` | `bots.drive(...)`: respawn if missing, then chase `target` (or its own closest human) |
-| `BotSquad` (name, members) | composite | members' ids, flattened | if `target` is null, take the human closest to the leader (first bot), then pass that one target to every member |
-
-So a whole squad focuses one player, and a squad inside a squad follows its parent's target. Training mode
-builds `BotSquad("Alpha")` with `Bot(-1, HEAVY)` and `Bot(-2, NORMAL)` in `ServerMain`. A deeper tree is only a
-different build, for example:
-
-```java
-new BotSquad("Army")
-    .add(new BotSquad("Alpha").add(new Bot(-1, PlayerType.HEAVY)).add(new Bot(-2, PlayerType.LIGHT)))
-    .add(new Bot(-3, PlayerType.NORMAL));   // ids() = [-1, -2, -3]
-```
-
-**Safety vs transparency.** `add` and `remove` are only on `BotSquad`, not on `BotUnit` (the safe variant). A
-leaf therefore cannot be asked to `add` (in the lecture's file system example, `FileObject.add` throws
-`UnsupportedOperationException` at runtime), but code that builds a tree must know it holds a `BotSquad`.
-The client only needs `ids()` and `update()`, which make sense for both.
-
-**Composite vs Decorator.** Both wrap objects of the component type. A decorator wraps exactly one and
-changes its behaviour (`RapidFire(Pistol)` is still one weapon), while a composite holds many and makes the
-group look like one object (a squad is driven exactly like a bot).
-
-**Changing the implementation (defense cheat sheet): safety → transparency.**
-1. In `BotUnit`, add `default BotUnit add(BotUnit member) { throw new UnsupportedOperationException("a bot has no members"); }`
-   and `default void remove(BotUnit member) { throw new UnsupportedOperationException("a bot has no members"); }`.
-2. In `BotSquad`, put `@Override` on `add` and `remove`; `add` can keep returning `BotSquad` (a covariant return),
-   so the chained `add(...)` calls in `ServerMain` still compile.
-3. Now `BotUnit unit = new Bot(...); unit.add(...)` compiles but throws at runtime (transparent: one interface
-   for everything, the error moves from compile time to run time). Safe, the current version: the same line does
-   not compile. Undo the three steps to go back.
-
-## Proxy
-
-Package `proxy`. `GameService` is the subject, with the operations one network client can trigger:
-`worldSeed`, `hasPlayer`, `spawn`, `applyInput`, `remove`. `facade.GameFacade` is the real subject.
-`ClientGameProxy` is a **protection proxy**: `GameServer` gives each connection its own
-`new ClientGameProxy(clientId, gameFacade)` and sends that client's spawn and input through it.
-
-| Call | Proxy check | When refused |
-| --- | --- | --- |
-| `spawn(id, ...)` | `id` is the connection's own, and that player is not alive | logged, returns `null`, the real game is not called |
-| `applyInput(id, ...)`, `remove(id)` | `id` is the connection's own | logged and ignored |
-| `worldSeed()`, `hasPlayer(id)` | none | passed through |
-
-The "already alive" check used to sit in `GameServer.handleMessage`; now the proxy guards access and
-`GameServer` only checks for `null`. The server loop itself (`tick`, `stateMessage`, `disconnect`
-cleanup) still calls the facade directly because it is not acting for one client. The bots also use the
-facade directly, since they are trusted server code.
-
-| | Proxy | Decorator | Adapter |
-| --- | --- | --- | --- |
-| Interface | same as the subject (`GameService`) | same as the component | different from the adaptee |
-| Purpose | control **access** to one object | **add** behaviour | **convert** an interface |
-| Wrapping | one layer, made by the server per connection | stacks (`Logging(DamageBoost(RapidFire(...)))`) | one layer |
-| Here | `ClientGameProxy` refuses foreign or duplicate calls | weapon power-ups | `LaserGunAdapter` |
-
-**Virtual proxy (delayed creation).** `LazyGameProxy` takes a `Supplier` of the real game and builds it
-(factory plus generated world) only on the first call, like `ImageProxy` in the lecture sample;
-`isCreated()` shows whether that has happened. `facade.ClientFacade` already works like a remote proxy for
-the server (the client calls methods and the messages go over the WebSocket).
-
-### Speed and memory: `proxy.ProxyDemo`
-
-```bash
-java -cp out proxy.ProxyDemo
-```
-
-The demo creates 200 real games and then 200 unused `LazyGameProxy`s. It times 1,000,000 `applyInput` calls
-made directly and through `ClientGameProxy` (after a warm-up), and it measures 100,000 `ClientGameProxy`
-objects. Memory is the heap in use after `System.gc()` (it includes the list's 4-byte reference). Captured
-output (JDK 17+, Windows 11):
-
-```text
-=== Virtual proxy: 200 games created ===
-real GameFacade                   11.26 ms       693,568 bytes  (3,467 bytes each)
-LazyGameProxy (not used yet)       1.46 ms         3,496 bytes  (17 bytes each)
-first call on one proxy creates the game: 0.10 ms, created=true
-
-=== Protection proxy: 1000000 applyInput calls ===
-direct GameFacade: 23.7 ns/call
-ClientGameProxy:   23.9 ns/call (+0.7%)
-ClientGameProxy                    2.20 ms     2,025,864 bytes  (20 bytes each)
-```
-
-| | Time | Memory |
-| --- | --- | --- |
-| Virtual proxy instead of 200 games | ~8× faster to create (11.3 → 1.5 ms) | ~200× less (3,467 → 17 bytes per game) until first use |
-| Protection proxy per call | +1 to +10 % over runs (one id check and one extra call, ~0.2–2.5 ns) | 20 bytes per connection |
-
-The virtual proxy pays the creation cost only for games that are actually used. The protection proxy's
-checks cost about as much as noise between runs. Timings vary from run to run; the byte counts do not.
-
-**Changing the implementation (defense cheat sheet).** All the variants implement `GameService`, so
-`GameServer` only changes in the one `new ClientGameProxy(id, GameServer.this.game)` line.
-- *security*: add a rule to `ClientGameProxy`. For example, refuse a spawn of `PlayerType.HEAVY`, or refuse
-  input with `NaN` mouse coordinates, by returning before `real....` is called.
-- *added functionality*: in a method of `ClientGameProxy`, do extra work around the real call. For example,
-  count calls, or log and time `spawn` with `Logger.getInstance().log(...)`, then call `real`.
-- *delayed creation*: `LazyGameProxy` already exists; to put it in front of the game, pass
-  `new LazyGameProxy(() -> new GameFacade(new CombatFactory()))` wherever a `GameService` is needed.
-- proxies can be chained, like the lecture's `ImageProxy(admin)`:
-  `new ClientGameProxy(id, new LazyGameProxy(...))`.
-
 ## Class diagram
 
 ```mermaid
@@ -1149,37 +699,6 @@ classDiagram
     Protocol --> StateEncoderVisitor
     GameFacade --> MatchStatisticsVisitor
     BotController --> NearestTargetVisitor
-    LootHandler o-- LootHandler : successorsList
-    LootHandler <|-- AmmoLootHandler
-    LootHandler <|-- HealthLootHandler
-    LootHandler <|-- RapidFireLootHandler
-    LootHandler <|-- DamageBoostLootHandler
-    LootHandler <|-- ShieldLootHandler
-    LootChain --> LootHandler : builds
-    Player --> LootHandler : collectLoot
-    PlayerMemento <|-- WideMemento
-    WideMemento <|.. PositionMemento
-    WideMemento <|.. ShotMemento
-    WideMemento <|.. MovementMemento
-    Player ..> WideMemento : creates / restores
-    MoveCommand o-- PlayerMemento
-    ShootCommand o-- PlayerMemento
-    SwitchMovementCommand o-- PlayerMemento
-    Player o-- PlayerState : state
-    PlayerState <|.. SpawnProtectedState
-    PlayerState <|.. NormalState
-    PlayerState <|.. WoundedState
-    PlayerState <|.. DeadState
-    BotUnit <|.. Bot
-    BotUnit <|.. BotSquad
-    BotSquad o-- BotUnit : members
-    BotController --> BotUnit : root
-    GameService <|.. GameFacade
-    GameService <|.. ClientGameProxy
-    ClientGameProxy --> GameService : real
-    GameService <|.. LazyGameProxy
-    LazyGameProxy --> GameService : creates on first use
-    GameServer --> ClientGameProxy : per client
     Tile <|.. TileType
     TileFactory o-- Tile : shared tiles
     WorldGenerator --> TileFactory
@@ -1224,4 +743,4 @@ java -cp out game.ServerMain --training   # or without the flag for combat mode
 java -cp out game.Main                    # one or more clients
 ```
 
-In training mode a squad of two bots (ids -1 and -2) walks toward the player closest to the squad leader around walls and stops next to it.
+In training mode two bots (ids -1 and -2) walk toward the closest player around walls and stop next to it.
